@@ -2,8 +2,11 @@
 name = "mishka_scan"
 version = "0.1.0"
 edition = "2024"
+description = "TCP SYN (half-open) port scanner"
+repository = "https://github.com/dzlxc/mishka_scan"
+readme = "README.md"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 pnet = "0.35"
-rand = "0.8"
+rand = "0.10"

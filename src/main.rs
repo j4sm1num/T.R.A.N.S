@@ -16,18 +16,23 @@ use pnet::packet::tcp::{self, MutableTcpPacket, TcpFlags, TcpPacket};
 use pnet::transport::{
     TransportChannelType::Layer4, TransportProtocol::Ipv4, TransportSender, transport_channel,
 };
-use rand::Rng;
+use rand::RngExt;
 
 #[derive(Parser)]
-#[command(about = "TCP SYN scanner")]
+#[command(version, about = "TCP SYN (half-open) port scanner, like nmap -sS. Requires root.")]
 struct Args {
+    /// Target IPv4 address or hostname
     target: String,
+    /// Ports to scan, e.g. "80", "22,80,443", "1-1024", "22,8000-8100"
     #[arg(short, long, default_value = "1-1024")]
     ports: String,
+    /// How long to wait for replies, in milliseconds
     #[arg(short, long, default_value_t = 1500)]
     timeout: u64,
+    /// Network interface to use (auto-detected by default)
     #[arg(short, long)]
     interface: Option<String>,
+    /// Show only open ports
     #[arg(long)]
     open: bool,
 }
@@ -166,9 +171,9 @@ fn run(args: Args) -> Result<(), String> {
     let src_ip = local_ip_for(target)?;
     let iface = find_interface(args.interface.as_deref(), src_ip)?;
 
-    let mut rng = rand::thread_rng();
-    let sport: u16 = rng.gen_range(40000..60000);
-    let seq: u32 = rng.r#gen();
+    let mut rng = rand::rng();
+    let sport: u16 = rng.random_range(40000..60000);
+    let seq: u32 = rng.random();
 
     let (tx, _) = transport_channel(4096, Layer4(Ipv4(IpNextHeaderProtocols::Tcp)))
         .map_err(|e| format!("raw socket: {e} (run with sudo)"))?;
