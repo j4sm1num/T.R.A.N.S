@@ -6,6 +6,10 @@ description = "TCP SYN (half-open) port scanner"
 repository = "https://github.com/j4sm1num/true_rust_available_network_scanner"
 readme = "README.md"
 
+[[bin]]
+name = "trans"
+path = "src/main.rs"
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 pnet = "0.35"
