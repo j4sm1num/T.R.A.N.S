@@ -185,15 +185,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mishka_scan"
-version = "0.1.0"
-dependencies = [
- "clap",
- "pnet",
- "rand",
-]
-
-[[package]]
 name = "no-std-net"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -421,6 +412,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "true_rust_available_network_scanner"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "pnet",
+ "rand",
 ]
 
 [[package]]

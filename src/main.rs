@@ -19,7 +19,7 @@ use pnet::transport::{
 use rand::RngExt;
 
 #[derive(Parser)]
-#[command(version, about = "TCP SYN (half-open) port scanner, like nmap -sS. Requires root.")]
+#[command(version, about = "T.R.A.N.S (True Rust Available Network Scanner): TCP SYN port scanner, like nmap -sS. Requires root.")]
 struct Args {
     /// Target IPv4 address or hostname
     target: String,

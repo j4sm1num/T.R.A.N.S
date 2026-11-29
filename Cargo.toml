@@ -1,9 +1,9 @@
 [package]
-name = "mishka_scan"
+name = "true_rust_available_network_scanner"
 version = "0.1.0"
 edition = "2024"
 description = "TCP SYN (half-open) port scanner"
-repository = "https://github.com/dzlxc/mishka_scan"
+repository = "https://github.com/j4sm1num/true_rust_available_network_scanner"
 readme = "README.md"
 
 [dependencies]

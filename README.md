@@ -1,4 +1,4 @@
-# mishka_scan
+# T.R.A.N.S — True Rust Available Network Scanner
 
 A simple TCP SYN (half-open) port scanner, similar to `nmap -sS`.
 
@@ -19,10 +19,10 @@ cargo build --release
 Raw sockets require root:
 
 ```bash
-sudo ./target/release/mishka_scan 192.168.1.1 -p 22
-sudo ./target/release/mishka_scan 192.168.1.1 -p 22,80,443
-sudo ./target/release/mishka_scan example.local -p 1-1024,8080
-sudo ./target/release/mishka_scan 127.0.0.1 -p 1-65535 --open
+sudo ./target/release/true_rust_available_network_scanner 192.168.1.1 -p 22
+sudo ./target/release/true_rust_available_network_scanner 192.168.1.1 -p 22,80,443
+sudo ./target/release/true_rust_available_network_scanner example.local -p 1-1024,8080
+sudo ./target/release/true_rust_available_network_scanner 127.0.0.1 -p 1-65535 --open
 ```
 
 ```
