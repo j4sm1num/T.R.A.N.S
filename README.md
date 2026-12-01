@@ -1,12 +1,33 @@
 # T.R.A.N.S — True Rust Available Network Scanner
 
-A simple TCP SYN (half-open) port scanner, similar to `nmap -sS`.
+A fast network scanner written in Rust, with nmap-style flags.
 
-For each port it sends a SYN packet:
+- **9 scan types**: SYN (`-sS`), connect (`-sT`, no root), UDP (`-sU`), FIN (`-sF`),
+  NULL (`-sN`), Xmas (`-sX`), ACK (`-sA`), Window (`-sW`), Maimon (`-sM`)
+- **Host discovery**: ICMP echo + SYN 443 + ACK 80 (`-PE`, `-PS`, `-PA`, `-Pn` to skip),
+  ping sweep only with `-sn`
+- **Targets**: IPs, hostnames, CIDR (`10.0.0.0/24`), ranges (`10.0.0.1-50`,
+  `10.0.0.1-10.0.1.9`), octet ranges (`10.0.*.1`, `10.0.1,2.5`), target files (`-L`),
+  `--exclude`
+- **Ports**: lists/ranges, `-p-` for all, `T:`/`U:` prefixes, `-F` (top 100), `--top-ports N`
+- **Service detection** (`-sV`): banners, HTTP server + page title, TLS, SSH/FTP/SMTP/POP3/
+  IMAP/MySQL/MariaDB/PostgreSQL/Redis/Memcached/VNC/rsync...
+- **OS guess** (`-O`) from reply TTL and TCP window
+- **Output**: text, JSON, grepable, CSV, self-contained HTML (`-oN/-oJ/-oG/-oC/-oH/-oA`),
+  JSON to stdout (`--json`), `--reason`, `--open`
 
-- SYN/ACK reply: the port is **open** (the connection is immediately reset with RST)
-- RST reply: the port is **closed**
-- no reply: the port is **filtered**
+Things nmap doesn't have built in:
+
+- `--diff old.json`: compare with a previous scan (new/closed ports, version changes,
+  hosts going up/down), no separate `ndiff` needed
+- `--watch N`: rescan every N seconds and print only what changed
+- JSON, CSV and HTML reports out of the box (no XSLT)
+- Stateless reply validation (keyed cookie in TCP sequence numbers, like masscan) and
+  per-host RTT taken from the cookie
+- Adaptive speed: when retransmissions still get answers, the target is rate-limiting
+  replies (macOS does this for RSTs), so trans slows down to the rate answers actually
+  arrive at. Closed ports don't show up as "filtered" because packets were dropped.
+- connect scan without root that runs thousands of non-blocking connects at once from one thread
 
 ## Install
 
@@ -55,41 +76,55 @@ sudo ./target/release/trans 192.168.1.1 -p 22
 
 ## Usage
 
-Raw sockets require root:
+Raw-packet scans (SYN, UDP, FIN, ... and ICMP discovery) need root. Without root,
+trans falls back to a connect scan automatically.
 
 ```bash
-sudo trans 192.168.1.1 -p 22
-sudo trans 192.168.1.1 -p 22,80,443
-sudo trans example.local -p 1-1024,8080
-sudo trans 127.0.0.1 -p 1-65535 --open
+sudo trans 192.168.1.1                         # SYN scan, ports 1-1024 + common high ports
+sudo trans 192.168.1.0/24 -F --open            # top 100 ports on a subnet
+sudo trans example.com -p- -T4                 # all ports, faster timing
+sudo trans 10.0.0.1-50 -sS -sU -p T:22,80,U:53,161
+sudo trans host -A                             # -sV -O --reason
+     trans host -sT -p 1-1000                  # no root needed
+sudo trans 10.0.0.0/24 -sn                     # ping sweep
+sudo trans host -oA scan                       # scan.txt/.json/.gnmap/.csv/.html
+sudo trans host --diff scan.json               # what changed since last time
+sudo trans host --watch 300                    # monitor every 5 minutes
 ```
 
-```
-Usage: trans [OPTIONS] <TARGET>
-
-Arguments:
-  <TARGET>  Target IPv4 address or hostname
-
-Options:
-  -p, --ports <PORTS>          Ports to scan, e.g. "80", "22,80,443", "1-1024", "22,8000-8100" [default: 1-1024]
-  -t, --timeout <TIMEOUT>      How long to wait for replies, in milliseconds [default: 1500]
-  -i, --interface <INTERFACE>  Network interface to use (auto-detected by default)
-      --open                   Show only open ports
-  -h, --help                   Print help
-  -V, --version                Print version
-```
-
-Example output:
+Example output (illustrative):
 
 ```
-Scanning 192.168.1.1 (192.168.1.1) from 192.168.1.23 via en0, 3 ports
+trans 0.2.0: scanning 192.168.1.1, 1152 tcp ports (syn)
 
-PORT       STATE     SERVICE
-22/tcp     open      ssh
-80/tcp     open      http
-443/tcp    closed    https
+Scan report for 192.168.1.1
+Host is up, echo-reply (0.003s latency).
+OS guess: Linux (initial TTL 64, 0 hops, window 64240)
+Not shown: 1148 closed tcp ports (reset)
+PORT      STATE  SERVICE  VERSION
+22/tcp    open   ssh      OpenSSH 9.6p1 Ubuntu-3
+53/tcp    open   domain
+80/tcp    open   http     nginx/1.24.0 (title: Router)
+443/tcp   open   https    TLSv1.2+
 
-0.31s: open 2, closed 1, filtered 0
+Done: 1 host scanned, 1 up, in 0.41s
 ```
+
+### Timing
+
+| `-T` | rate (pkt/s) | timeout | retries | parallel connects |
+|------|-------------:|--------:|--------:|------------------:|
+| 0    | 2            | 5 s     | 3       | 1                 |
+| 1    | 20           | 3 s     | 3       | 10                |
+| 2    | 300          | 2 s     | 2       | 100               |
+| 3 (default) | 20 000 | 1.5 s | 1       | 1000              |
+| 4    | 100 000      | 1 s     | 1       | 3000              |
+| 5    | unlimited    | 0.5 s   | 0       | 8000              |
+
+`--rate`, `--timeout`, `--retries`, `--parallel` override the template. The wait after the
+last probe shrinks automatically once RTTs are known. With `-T5` there are no retries, so
+there's no drop detection either: fast, but rate-limited hosts will show false "filtered".
+
+Run `trans --help` for all options. Set `TRANS_DEBUG=1` to print per-pass statistics.
 
 IPv4 only. Only scan networks you own or have permission to test.

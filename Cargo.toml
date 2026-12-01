@@ -1,8 +1,8 @@
 [package]
 name = "true_rust_available_network_scanner"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "TCP SYN (half-open) port scanner"
+description = "Fast network scanner: SYN/connect/UDP/FIN/NULL/Xmas/ACK/Window/Maimon scans, host discovery, service detection, JSON/CSV output, scan diffs and watch mode"
 repository = "https://github.com/j4sm1num/true_rust_available_network_scanner"
 readme = "README.md"
 
@@ -12,5 +12,16 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+libc = "0.2"
 pnet = "0.35"
 rand = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

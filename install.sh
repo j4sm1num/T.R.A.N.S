@@ -15,4 +15,4 @@ cargo build --release
 sudo install -d "$PREFIX/bin"
 sudo install -m 755 target/release/trans "$BIN"
 echo "installed $BIN"
-echo "run: sudo trans <target> -p <ports>"
+echo "run: sudo trans <target> [-p ports]   (trans --help for all options)"
