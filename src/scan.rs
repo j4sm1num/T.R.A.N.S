@@ -107,6 +107,7 @@ impl Reason {
         }
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn from_icmp_unreach(code: u8) -> Reason {
         match code {
             0 => Reason::NetUnreach,

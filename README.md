@@ -33,22 +33,51 @@ Things nmap doesn't have built in:
 
 The binary is called `trans`.
 
-### Option 1: install script (recommended)
+### macOS
 
 ```bash
 git clone https://github.com/j4sm1num/true_rust_available_network_scanner.git
 cd true_rust_available_network_scanner
+./install-macos.sh
+```
+
+The script checks for the Xcode Command Line Tools and Rust (offers to install
+Rust via rustup), builds a release binary and copies it to `/usr/local/bin/trans`
+(asks for your password only if needed). `/usr/local/bin` is already in `PATH` and is
+also visible to `sudo`, so `sudo trans` works right away.
+
+Custom location: `PREFIX=$HOME/.local ./install-macos.sh`
+Uninstall: `./install-macos.sh --uninstall`
+
+### Windows
+
+```powershell
+git clone https://github.com/j4sm1num/true_rust_available_network_scanner.git
+cd true_rust_available_network_scanner
+.\install.cmd
+```
+
+`install.cmd` runs `install.ps1` without changing the PowerShell execution policy.
+The script checks for Rust (installs rustup via winget or rustup-init) and the MSVC
+build tools, builds `trans.exe`, copies it to `%LOCALAPPDATA%\Programs\trans` and adds
+that folder to your user `PATH`. Open a new terminal afterwards.
+
+Custom location: `.\install.cmd -Prefix C:\Tools\trans`
+Uninstall: `.\install.cmd -Uninstall`
+
+On Windows only the connect scan (`-sT`) is available, because Windows doesn't allow
+sending TCP over raw sockets. Host discovery, service detection, all output formats,
+`--diff` and `--watch` work as usual, and no administrator rights are needed.
+
+### Linux
+
+```bash
 ./install.sh
 ```
 
-This builds a release binary and copies it to `/usr/local/bin/trans`
-(asks for your password). `/usr/local/bin` is already in `PATH` and is
-also visible to `sudo`, so `sudo trans` works right away.
+Same as the macOS script without the Xcode check; `PREFIX` and `--uninstall` work too.
 
-Custom location: `PREFIX=$HOME/.local ./install.sh`
-Uninstall: `./install.sh --uninstall`
-
-### Option 2: cargo install
+### cargo install
 
 ```bash
 cargo install --path .
@@ -67,7 +96,7 @@ or add an alias to `~/.zshrc`:
 alias trans='sudo ~/.cargo/bin/trans'
 ```
 
-### Option 3: build only
+### Build only
 
 ```bash
 cargo build --release

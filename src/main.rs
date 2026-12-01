@@ -1,6 +1,10 @@
 mod connect;
 mod output;
 mod ports;
+#[cfg(unix)]
+mod raw;
+#[cfg(not(unix))]
+#[path = "raw_unsupported.rs"]
 mod raw;
 mod scan;
 mod service;
@@ -254,14 +258,20 @@ fn plan(a: &Args, root: bool) -> Result<Plan, String> {
     let mut tcp_scan = tcp.first().copied();
     if tcp_scan.is_none() && !udp && !ping_only {
         tcp_scan = Some(if root { ScanType::Syn } else { ScanType::Connect });
-        if !root {
+        if cfg!(windows) {
+            eprintln!("note: raw-packet scans aren't available on Windows, using connect scan (-sT).");
+        } else if !root {
             eprintln!("note: not running as root, using connect scan (-sT). Use sudo for SYN scans.");
         }
     }
     if !root {
         let needs_raw = udp || tcp_scan.and_then(ScanType::raw_mode).is_some();
         if needs_raw {
-            return Err("this scan type needs raw sockets: run with sudo (or use -sT)".into());
+            return Err(if cfg!(windows) {
+                "this scan type needs raw sockets, which Windows doesn't allow for TCP: use -sT".into()
+            } else {
+                "this scan type needs raw sockets: run with sudo (or use -sT)".into()
+            });
         }
     }
 

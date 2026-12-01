@@ -33,6 +33,14 @@ impl ConnectOutcome {
 }
 
 /// Raises the open-file limit as far as allowed; returns the resulting soft limit.
+#[cfg(windows)]
+pub fn raise_nofile_limit() -> usize {
+    // Windows has no per-process socket limit comparable to RLIMIT_NOFILE.
+    16384
+}
+
+/// Raises the open-file limit as far as allowed; returns the resulting soft limit.
+#[cfg(unix)]
 pub fn raise_nofile_limit() -> usize {
     // SAFETY: plain getrlimit/setrlimit calls on a stack struct.
     unsafe {
@@ -64,14 +72,65 @@ enum Outcome {
 }
 
 fn classify(err: &io::Error) -> Outcome {
+    match err.kind() {
+        io::ErrorKind::ConnectionRefused => return Outcome::Done(PortState::Closed, Reason::ConnRefused),
+        io::ErrorKind::HostUnreachable => return Outcome::Done(PortState::Filtered, Reason::HostUnreach),
+        io::ErrorKind::NetworkUnreachable => return Outcome::Done(PortState::Filtered, Reason::NetUnreach),
+        io::ErrorKind::PermissionDenied => return Outcome::Done(PortState::Filtered, Reason::AdminProhibited),
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::OutOfMemory => return Outcome::Requeue,
+        _ => {}
+    }
     match err.raw_os_error() {
-        Some(libc::ECONNREFUSED) => Outcome::Done(PortState::Closed, Reason::ConnRefused),
-        Some(libc::EHOSTUNREACH) | Some(libc::EHOSTDOWN) => Outcome::Done(PortState::Filtered, Reason::HostUnreach),
-        Some(libc::ENETUNREACH) => Outcome::Done(PortState::Filtered, Reason::NetUnreach),
-        Some(libc::EACCES) | Some(libc::EPERM) => Outcome::Done(PortState::Filtered, Reason::AdminProhibited),
-        Some(libc::EMFILE) | Some(libc::ENFILE) | Some(libc::EADDRNOTAVAIL) | Some(libc::ENOBUFS) => Outcome::Requeue,
+        #[cfg(unix)]
+        Some(libc::EHOSTDOWN) => Outcome::Done(PortState::Filtered, Reason::HostUnreach),
+        #[cfg(unix)]
+        Some(libc::EMFILE) | Some(libc::ENFILE) | Some(libc::ENOBUFS) => Outcome::Requeue,
+        // WSAEMFILE, WSAENOBUFS
+        #[cfg(windows)]
+        Some(10024) | Some(10055) => Outcome::Requeue,
         _ => Outcome::Silent,
     }
+}
+
+/// A non-blocking connect that has started but not finished yet.
+fn in_progress(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EINPROGRESS) {
+        return true;
+    }
+    // Windows reports WSAEWOULDBLOCK
+    e.kind() == io::ErrorKind::WouldBlock
+}
+
+/// Waits up to `ms` for sockets to become writable (connected or failed).
+/// Returns, for each socket, whether it is ready.
+#[cfg(unix)]
+fn poll_writable(socks: &[&Socket], ms: i32, ready: &mut Vec<bool>) {
+    use std::os::fd::AsRawFd;
+    let mut fds: Vec<libc::pollfd> =
+        socks.iter().map(|s| libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLOUT, revents: 0 }).collect();
+    // SAFETY: fds points to fds.len() initialized pollfd structs.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+    ready.clear();
+    ready.extend(fds.iter().map(|f| n > 0 && f.revents != 0));
+}
+
+#[cfg(windows)]
+fn poll_writable(socks: &[&Socket], ms: i32, ready: &mut Vec<bool>) {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{POLLWRNORM, WSAPOLLFD, WSAPoll};
+    ready.clear();
+    if socks.is_empty() {
+        std::thread::sleep(Duration::from_millis(ms as u64));
+        return;
+    }
+    let mut fds: Vec<WSAPOLLFD> = socks
+        .iter()
+        .map(|s| WSAPOLLFD { fd: s.as_raw_socket() as usize, events: POLLWRNORM, revents: 0 })
+        .collect();
+    // SAFETY: fds points to fds.len() initialized WSAPOLLFD structs.
+    let n = unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, ms) };
+    ready.extend(fds.iter().map(|f| n > 0 && f.revents != 0));
 }
 
 fn start(addr: SocketAddr) -> (Option<Socket>, Outcome) {
@@ -86,7 +145,7 @@ fn start(addr: SocketAddr) -> (Option<Socket>, Outcome) {
     let _ = sock.set_linger(Some(Duration::ZERO));
     match sock.connect(&addr.into()) {
         Ok(()) => (Some(sock), Outcome::Done(PortState::Open, Reason::SynAck)),
-        Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) => (Some(sock), Outcome::Pending),
+        Err(e) if in_progress(&e) => (Some(sock), Outcome::Pending),
         Err(e) => (None, classify(&e)),
     }
 }
@@ -122,8 +181,6 @@ impl Rto {
 }
 
 pub fn run(hosts: &[Ipv4Addr], ports: &[u16], opts: &ConnectOpts) -> ConnectOutcome {
-    use std::os::fd::AsRawFd;
-
     let np = ports.len();
     let total = hosts.len() * np;
     let mut cells = vec![0u8; total];
@@ -165,7 +222,7 @@ pub fn run(hosts: &[Ipv4Addr], ports: &[u16], opts: &ConnectOpts) -> ConnectOutc
         let pass_start = Instant::now();
         let mut started = 0u64;
         let mut inflight: Vec<(Socket, usize, Instant)> = Vec::with_capacity(window);
-        let mut fds: Vec<libc::pollfd> = Vec::with_capacity(window);
+        let mut ready: Vec<bool> = Vec::with_capacity(window);
 
         while !todo.is_empty() || !inflight.is_empty() {
             // fill the window
@@ -201,10 +258,9 @@ pub fn run(hosts: &[Ipv4Addr], ports: &[u16], opts: &ConnectOpts) -> ConnectOutc
                 }
             }
 
-            fds.clear();
-            fds.extend(inflight.iter().map(|(s, _, _)| libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLOUT, revents: 0 }));
-            // SAFETY: fds points to fds.len() initialized pollfd structs.
-            let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, 5) };
+            let socks: Vec<&Socket> = inflight.iter().map(|(s, _, _)| s).collect();
+            poll_writable(&socks, 5, &mut ready);
+            drop(socks);
             let now = Instant::now();
             // Once RTTs are known, waiting the full timeout for silent ports is wasted time.
             let timeout = rto.timeout(opts.timeout);
@@ -212,14 +268,13 @@ pub fn run(hosts: &[Ipv4Addr], ports: &[u16], opts: &ConnectOpts) -> ConnectOutc
             let mut k = inflight.len();
             while k > 0 {
                 k -= 1;
-                let ready = n > 0 && fds[k].revents != 0;
+                let is_ready = ready[k];
                 let expired = now.duration_since(inflight[k].2) >= timeout;
-                if !ready && !expired {
+                if !is_ready && !expired {
                     continue;
                 }
                 let (sock, i, t0) = inflight.swap_remove(k);
-                fds.swap_remove(k);
-                let outcome = if ready {
+                let outcome = if is_ready {
                     match sock.take_error() {
                         Ok(None) => Outcome::Done(PortState::Open, Reason::SynAck),
                         Ok(Some(e)) | Err(e) => classify(&e),
