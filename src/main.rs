@@ -584,7 +584,7 @@ fn run(a: Args) -> Result<(), String> {
         } else {
             format!("{} hosts", targets.len())
         };
-        println!("trans {}: scanning {tgt}, {what}", env!("CARGO_PKG_VERSION"));
+        println!("T.R.A.N.S {}: scanning {tgt}, {what}", env!("CARGO_PKG_VERSION"));
     }
 
     let previous: Option<Report> = match &a.diff {

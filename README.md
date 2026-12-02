@@ -1,4 +1,4 @@
-# T.R.A.N.S — True Rust Available Network Scanner
+# T.R.A.N.S - True Rust Available Network Scanner
 
 A fast network scanner written in Rust, with nmap-style flags.
 
@@ -124,7 +124,7 @@ sudo trans host --watch 300                    # monitor every 5 minutes
 Example output (illustrative):
 
 ```
-trans 0.2.0: scanning 192.168.1.1, 1152 tcp ports (syn)
+T.R.A.N.S 0.2.0: scanning 192.168.1.1, 1152 tcp ports (syn)
 
 Scan report for 192.168.1.1
 Host is up, echo-reply (0.003s latency).
