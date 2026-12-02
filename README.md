@@ -36,8 +36,8 @@ The binary is called `trans`.
 ### macOS
 
 ```bash
-git clone https://github.com/j4sm1num/true_rust_available_network_scanner.git
-cd true_rust_available_network_scanner
+git clone https://github.com/j4sm1num/T.R.A.N.S.git
+cd T.R.A.N.S
 ./install-macos.sh
 ```
 
@@ -52,8 +52,8 @@ Uninstall: `./install-macos.sh --uninstall`
 ### Windows
 
 ```powershell
-git clone https://github.com/j4sm1num/true_rust_available_network_scanner.git
-cd true_rust_available_network_scanner
+git clone https://github.com/j4sm1num/T.R.A.N.S.git
+cd T.R.A.N.S
 .\install.cmd
 ```
 

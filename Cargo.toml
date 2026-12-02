@@ -3,7 +3,7 @@ name = "true_rust_available_network_scanner"
 version = "0.2.0"
 edition = "2024"
 description = "T.R.A.N.S - True Rust Available Network Scanner: fast network scanner with SYN/connect/UDP/FIN/NULL/Xmas/ACK/Window/Maimon scans, host discovery, service detection, JSON/CSV output, scan diffs and watch mode"
-repository = "https://github.com/j4sm1num/true_rust_available_network_scanner"
+repository = "https://github.com/j4sm1num/T.R.A.N.S"
 readme = "README.md"
 
 [[bin]]
