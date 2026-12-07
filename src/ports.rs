@@ -39,8 +39,16 @@ pub fn parse_ports(spec: &str) -> Result<BTreeSet<u16>, String> {
     let mut ports = BTreeSet::new();
     for part in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         if let Some((a, b)) = part.split_once('-') {
-            let a = if a.trim().is_empty() { 1 } else { parse_port(a)? };
-            let b = if b.trim().is_empty() { 65535 } else { parse_port(b)? };
+            let a = if a.trim().is_empty() {
+                1
+            } else {
+                parse_port(a)?
+            };
+            let b = if b.trim().is_empty() {
+                65535
+            } else {
+                parse_port(b)?
+            };
             if a > b {
                 return Err(format!("invalid range: '{part}'"));
             }
@@ -272,8 +280,17 @@ mod tests {
 
     #[test]
     fn ports() {
-        assert_eq!(parse_ports("80").unwrap().into_iter().collect::<Vec<_>>(), vec![80]);
-        assert_eq!(parse_ports("443,22,80").unwrap().into_iter().collect::<Vec<_>>(), vec![22, 80, 443]);
+        assert_eq!(
+            parse_ports("80").unwrap().into_iter().collect::<Vec<_>>(),
+            vec![80]
+        );
+        assert_eq!(
+            parse_ports("443,22,80")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec![22, 80, 443]
+        );
         assert_eq!(parse_ports("20-22,22").unwrap().len(), 3);
         assert_eq!(parse_ports("-").unwrap().len(), 65535);
         assert_eq!(parse_ports("65530-").unwrap().len(), 6);
@@ -286,7 +303,10 @@ mod tests {
     #[test]
     fn proto_split() {
         assert_eq!(split_proto_spec("22,80"), ("22,80".into(), "22,80".into()));
-        assert_eq!(split_proto_spec("22,T:80,U:53,161"), ("22,80".into(), "22,53,161".into()));
+        assert_eq!(
+            split_proto_spec("22,T:80,U:53,161"),
+            ("22,80".into(), "22,53,161".into())
+        );
         assert_eq!(split_proto_spec("U:53"), ("".into(), "53".into()));
     }
 

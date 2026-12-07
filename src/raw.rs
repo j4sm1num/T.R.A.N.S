@@ -19,7 +19,9 @@ use pnet::packet::icmp::{self, IcmpCode, IcmpTypes, MutableIcmpPacket};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::tcp::{self, MutableTcpPacket, TcpFlags};
 use pnet::packet::udp::{self, MutableUdpPacket};
-use pnet::transport::{TransportChannelType::Layer4, TransportProtocol::Ipv4, TransportSender, transport_channel};
+use pnet::transport::{
+    TransportChannelType::Layer4, TransportProtocol::Ipv4, TransportSender, transport_channel,
+};
 use rand::RngExt;
 use rand::seq::SliceRandom;
 
@@ -55,7 +57,9 @@ impl Mode {
     /// State of a probe that never got an answer.
     pub fn silent_state(self) -> PortState {
         match self {
-            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon | Mode::Udp => PortState::OpenFiltered,
+            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon | Mode::Udp => {
+                PortState::OpenFiltered
+            }
             _ => PortState::Filtered,
         }
     }
@@ -74,7 +78,10 @@ impl Probe {
             .iter()
             .map(|&port| match mode {
                 Mode::Udp => Probe::Udp { port },
-                _ => Probe::Tcp { port, flags: mode.tcp_flags() },
+                _ => Probe::Tcp {
+                    port,
+                    flags: mode.tcp_flags(),
+                },
             })
             .collect()
     }
@@ -110,7 +117,9 @@ impl RawOutcome {
     }
 
     pub fn host_answered(&self, host: usize) -> bool {
-        self.cells[host * self.nprobes..(host + 1) * self.nprobes].iter().any(|&c| c != 0)
+        self.cells[host * self.nprobes..(host + 1) * self.nprobes]
+            .iter()
+            .any(|&c| c != 0)
     }
 }
 
@@ -121,17 +130,25 @@ pub fn is_root() -> bool {
 
 pub fn local_ip_for(target: Ipv4Addr) -> Result<Ipv4Addr, String> {
     let sock = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    sock.connect((target, 9)).map_err(|e| format!("no route to {target}: {e}"))?;
+    sock.connect((target, 9))
+        .map_err(|e| format!("no route to {target}: {e}"))?;
     match sock.local_addr().map_err(|e| e.to_string())?.ip() {
         IpAddr::V4(ip) => Ok(ip),
         _ => Err("could not determine local IP".into()),
     }
 }
 
-fn find_interface(name: Option<&str>, src: Ipv4Addr, target: Ipv4Addr) -> Result<NetworkInterface, String> {
+fn find_interface(
+    name: Option<&str>,
+    src: Ipv4Addr,
+    target: Ipv4Addr,
+) -> Result<NetworkInterface, String> {
     let all = datalink::interfaces();
     if let Some(n) = name {
-        return all.into_iter().find(|i| i.name == n).ok_or_else(|| format!("interface '{n}' not found"));
+        return all
+            .into_iter()
+            .find(|i| i.name == n)
+            .ok_or_else(|| format!("interface '{n}' not found"));
     }
     // Traffic to ourselves never leaves the box: it goes through the loopback interface
     // even when the address belongs to en0.
@@ -223,12 +240,25 @@ impl Shared {
             return None;
         }
         let sent = stamp as u16;
-        Some(Duration::from_millis(u64::from(self.now_ms().wrapping_sub(sent))))
+        Some(Duration::from_millis(u64::from(
+            self.now_ms().wrapping_sub(sent),
+        )))
     }
 
-    fn record(&self, host: u32, probe: u32, state: PortState, reason: Reason, ttl: u8, rtt: Option<Duration>) {
+    fn record(
+        &self,
+        host: u32,
+        probe: u32,
+        state: PortState,
+        reason: Reason,
+        ttl: u8,
+        rtt: Option<Duration>,
+    ) {
         let i = host as usize * self.nprobes + probe as usize;
-        if self.cells[i].compare_exchange(0, pack(state, reason), Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        if self.cells[i]
+            .compare_exchange(0, pack(state, reason), Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+        {
             self.cell_ttl[i].store(ttl, Ordering::Relaxed);
             self.answered.fetch_add(1, Ordering::Relaxed);
         }
@@ -240,7 +270,9 @@ impl Shared {
     }
 
     fn handle_frame(&self, frame: &[u8]) {
-        let Some(ip) = ip_from_frame(frame) else { return };
+        let Some(ip) = ip_from_frame(frame) else {
+            return;
+        };
         if ip.len() < 20 || ip[0] >> 4 != 4 {
             return;
         }
@@ -273,7 +305,9 @@ impl Shared {
         if ours != self.sport {
             return;
         }
-        let Some(&host) = self.host_idx.get(&host_ip) else { return };
+        let Some(&host) = self.host_idx.get(&host_ip) else {
+            return;
+        };
         let probe = self.tcp_probe[usize::from(their)];
         if probe == u32::MAX {
             return;
@@ -294,7 +328,9 @@ impl Shared {
         } else {
             seq
         };
-        let Some(rtt) = self.check(host_ip, their, stamp) else { return };
+        let Some(rtt) = self.check(host_ip, their, stamp) else {
+            return;
+        };
 
         let syn_ack = flags & (TcpFlags::SYN | TcpFlags::ACK) == TcpFlags::SYN | TcpFlags::ACK;
         let rst = flags & TcpFlags::RST != 0;
@@ -302,7 +338,9 @@ impl Shared {
             Mode::Discover if syn_ack || rst => (PortState::Open, Reason::TcpResponse),
             Mode::Syn if syn_ack => (PortState::Open, Reason::SynAck),
             Mode::Syn if rst => (PortState::Closed, Reason::Reset),
-            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon if rst => (PortState::Closed, Reason::Reset),
+            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon if rst => {
+                (PortState::Closed, Reason::Reset)
+            }
             Mode::Ack if rst => (PortState::Unfiltered, Reason::Reset),
             Mode::Window if rst && window > 0 => (PortState::Open, Reason::Reset),
             Mode::Window if rst => (PortState::Closed, Reason::Reset),
@@ -324,7 +362,9 @@ impl Shared {
         if ours != self.sport {
             return;
         }
-        let Some(&host) = self.host_idx.get(&host_ip) else { return };
+        let Some(&host) = self.host_idx.get(&host_ip) else {
+            return;
+        };
         let probe = self.udp_probe[usize::from(their)];
         if probe != u32::MAX {
             self.host_ttl[host as usize].store(ttl, Ordering::Relaxed);
@@ -341,15 +381,26 @@ impl Shared {
             (0, _) if m.len() >= 12 => {
                 let id = u16::from_be_bytes([m[4], m[5]]);
                 let Some(probe) = self.echo_probe else { return };
-                let Some(&host) = self.host_idx.get(&from) else { return };
+                let Some(&host) = self.host_idx.get(&from) else {
+                    return;
+                };
                 let stamp = (u32::from_be_bytes([m[8], m[9], m[10], m[11]]) & 0xffff_0000)
                     | u32::from(u16::from_be_bytes([m[6], m[7]]));
                 if id != self.sport {
                     return;
                 }
-                let Some(rtt) = self.check(from, 0, stamp) else { return };
+                let Some(rtt) = self.check(from, 0, stamp) else {
+                    return;
+                };
                 self.host_ttl[host as usize].store(ttl, Ordering::Relaxed);
-                self.record(host, probe, PortState::Open, Reason::EchoReply, ttl, Some(rtt));
+                self.record(
+                    host,
+                    probe,
+                    PortState::Open,
+                    Reason::EchoReply,
+                    ttl,
+                    Some(rtt),
+                );
             }
             // destination unreachable: look at the quoted header of our probe
             (3, code) => {
@@ -365,7 +416,9 @@ impl Shared {
                     return;
                 }
                 let host_ip = Ipv4Addr::new(inner[16], inner[17], inner[18], inner[19]);
-                let Some(&host) = self.host_idx.get(&host_ip) else { return };
+                let Some(&host) = self.host_idx.get(&host_ip) else {
+                    return;
+                };
                 let l4 = &inner[ihl..];
                 let ours = u16::from_be_bytes([l4[0], l4[1]]);
                 let their = u16::from_be_bytes([l4[2], l4[3]]);
@@ -375,7 +428,9 @@ impl Shared {
                 let (probe, rtt) = match inner[9] {
                     6 => {
                         let seq = u32::from_be_bytes([l4[4], l4[5], l4[6], l4[7]]);
-                        let Some(rtt) = self.check(host_ip, their, seq) else { return };
+                        let Some(rtt) = self.check(host_ip, their, seq) else {
+                            return;
+                        };
                         (self.tcp_probe[usize::from(their)], Some(rtt))
                     }
                     17 => (self.udp_probe[usize::from(their)], None),
@@ -424,7 +479,10 @@ struct Senders {
     failures: usize,
 }
 
-fn open_sender(proto: pnet::packet::ip::IpNextHeaderProtocol, ttl: Option<u8>) -> Result<TransportSender, String> {
+fn open_sender(
+    proto: pnet::packet::ip::IpNextHeaderProtocol,
+    ttl: Option<u8>,
+) -> Result<TransportSender, String> {
     let (mut tx, _) = transport_channel(1 << 16, Layer4(Ipv4(proto)))
         .map_err(|e| format!("raw socket: {e} (run with sudo, or use -sT)"))?;
     if let Some(ttl) = ttl {
@@ -435,7 +493,11 @@ fn open_sender(proto: pnet::packet::ip::IpNextHeaderProtocol, ttl: Option<u8>) -
 
 /// Sends with backoff on ENOBUFS (macOS returns it when the interface queue is full);
 /// dropping those probes silently would turn open ports into "filtered".
-fn send_retry<T: pnet::packet::Packet + Copy>(tx: &mut TransportSender, pkt: T, dst: Ipv4Addr) -> bool {
+fn send_retry<T: pnet::packet::Packet + Copy>(
+    tx: &mut TransportSender,
+    pkt: T,
+    dst: Ipv4Addr,
+) -> bool {
     for attempt in 0..100 {
         match tx.send_to(pkt, IpAddr::V4(dst)) {
             Ok(_) => return true,
@@ -531,7 +593,12 @@ impl Senders {
 }
 
 /// Runs `probes` against every host, grouping hosts by the interface that reaches them.
-pub fn run(mode: Mode, hosts: &[Ipv4Addr], probes: &[Probe], opts: &RawOpts) -> Result<RawOutcome, String> {
+pub fn run(
+    mode: Mode,
+    hosts: &[Ipv4Addr],
+    probes: &[Probe],
+    opts: &RawOpts,
+) -> Result<RawOutcome, String> {
     let np = probes.len();
     let mut out = RawOutcome {
         nprobes: np,
@@ -551,7 +618,10 @@ pub fn run(mode: Mode, hosts: &[Ipv4Addr], probes: &[Probe], opts: &RawOpts) -> 
     for (i, &h) in hosts.iter().enumerate() {
         let src = local_ip_for(h)?;
         let iface = find_interface(opts.iface.as_deref(), src, h)?;
-        match groups.iter_mut().find(|g| g.0 == src && g.1.name == iface.name) {
+        match groups
+            .iter_mut()
+            .find(|g| g.0 == src && g.1.name == iface.name)
+        {
             Some(g) => g.2.push(i),
             None => groups.push((src, iface, vec![i])),
         }
@@ -562,7 +632,8 @@ pub fn run(mode: Mode, hosts: &[Ipv4Addr], probes: &[Probe], opts: &RawOpts) -> 
         let part = run_group(mode, src, &iface, &group_hosts, probes, opts)?;
         for (gi, &hi) in idx.iter().enumerate() {
             out.cells[hi * np..(hi + 1) * np].copy_from_slice(&part.cells[gi * np..(gi + 1) * np]);
-            out.cell_ttl[hi * np..(hi + 1) * np].copy_from_slice(&part.cell_ttl[gi * np..(gi + 1) * np]);
+            out.cell_ttl[hi * np..(hi + 1) * np]
+                .copy_from_slice(&part.cell_ttl[gi * np..(gi + 1) * np]);
             out.rtt[hi] = part.rtt[gi];
             out.ttl[hi] = part.ttl[gi];
             out.window[hi] = part.window[gi];
@@ -596,17 +667,31 @@ fn run_group(
     }
 
     let mut senders = Senders {
-        tcp: probes.iter().any(|p| matches!(p, Probe::Tcp { .. })).then(|| open_sender(IpNextHeaderProtocols::Tcp, opts.ttl)).transpose()?,
-        udp: probes.iter().any(|p| matches!(p, Probe::Udp { .. })).then(|| open_sender(IpNextHeaderProtocols::Udp, opts.ttl)).transpose()?,
-        icmp: probes.iter().any(|p| matches!(p, Probe::Echo)).then(|| open_sender(IpNextHeaderProtocols::Icmp, opts.ttl)).transpose()?,
+        tcp: probes
+            .iter()
+            .any(|p| matches!(p, Probe::Tcp { .. }))
+            .then(|| open_sender(IpNextHeaderProtocols::Tcp, opts.ttl))
+            .transpose()?,
+        udp: probes
+            .iter()
+            .any(|p| matches!(p, Probe::Udp { .. }))
+            .then(|| open_sender(IpNextHeaderProtocols::Udp, opts.ttl))
+            .transpose()?,
+        icmp: probes
+            .iter()
+            .any(|p| matches!(p, Probe::Echo))
+            .then(|| open_sender(IpNextHeaderProtocols::Icmp, opts.ttl))
+            .transpose()?,
         failures: 0,
     };
 
     // Never use a scanned port as our source: on loopback we'd capture our own probes.
-    let sport = opts.sport.unwrap_or_else(|| loop {
-        let p: u16 = rng.random_range(40000..60000);
-        if tcp_probe[usize::from(p)] == u32::MAX && udp_probe[usize::from(p)] == u32::MAX {
-            break p;
+    let sport = opts.sport.unwrap_or_else(|| {
+        loop {
+            let p: u16 = rng.random_range(40000..60000);
+            if tcp_probe[usize::from(p)] == u32::MAX && udp_probe[usize::from(p)] == u32::MAX {
+                break p;
+            }
         }
     });
     let sh = Arc::new(Shared {
@@ -615,7 +700,11 @@ fn run_group(
         sport,
         secret: rng.random(),
         start: Instant::now(),
-        host_idx: hosts.iter().enumerate().map(|(i, &h)| (h, i as u32)).collect(),
+        host_idx: hosts
+            .iter()
+            .enumerate()
+            .map(|(i, &h)| (h, i as u32))
+            .collect(),
         tcp_probe,
         udp_probe,
         echo_probe,
@@ -679,7 +768,10 @@ fn run_group(
                     continue;
                 }
                 // during discovery one answer is enough
-                if mode == Mode::Discover && pass > 0 && (0..np).any(|q| sh.cells[base + q].load(Ordering::Relaxed) != 0) {
+                if mode == Mode::Discover
+                    && pass > 0
+                    && (0..np).any(|q| sh.cells[base + q].load(Ordering::Relaxed) != 0)
+                {
                     continue;
                 }
                 if rate > 0 {
@@ -716,7 +808,9 @@ fn run_group(
             }
             let max_rtt = sh.max_rtt_us.load(Ordering::Relaxed);
             let wait = if max_rtt > 0 {
-                opts.timeout.min(Duration::from_micros(u64::from(max_rtt) * 4).max(Duration::from_millis(250)))
+                opts.timeout.min(
+                    Duration::from_micros(u64::from(max_rtt) * 4).max(Duration::from_millis(250)),
+                )
             } else {
                 opts.timeout
             };
@@ -727,7 +821,11 @@ fn run_group(
         }
         let answered = sh.answered.load(Ordering::Relaxed);
         if answered >= total
-            || !adapt.after_pass(sent, (answered - answered_before) as u64, pass_start.elapsed())
+            || !adapt.after_pass(
+                sent,
+                (answered - answered_before) as u64,
+                pass_start.elapsed(),
+            )
         {
             break;
         }
@@ -742,7 +840,11 @@ fn run_group(
     Ok(RawOutcome {
         nprobes: np,
         cells: sh.cells.iter().map(|c| c.load(Ordering::Relaxed)).collect(),
-        cell_ttl: sh.cell_ttl.iter().map(|c| c.load(Ordering::Relaxed)).collect(),
+        cell_ttl: sh
+            .cell_ttl
+            .iter()
+            .map(|c| c.load(Ordering::Relaxed))
+            .collect(),
         rtt: sh
             .host_rtt_us
             .iter()
@@ -751,7 +853,11 @@ fn run_group(
                 us => Some(Duration::from_micros(u64::from(us))),
             })
             .collect(),
-        ttl: sh.host_ttl.iter().map(|t| Some(t.load(Ordering::Relaxed)).filter(|&t| t != 0)).collect(),
+        ttl: sh
+            .host_ttl
+            .iter()
+            .map(|t| Some(t.load(Ordering::Relaxed)).filter(|&t| t != 0))
+            .collect(),
         window: sh
             .host_win
             .iter()
@@ -767,8 +873,14 @@ pub fn discovery_probes(methods: &str) -> Vec<Probe> {
     for m in methods.chars() {
         match m.to_ascii_uppercase() {
             'E' => v.push(Probe::Echo),
-            'S' => v.push(Probe::Tcp { port: 443, flags: TcpFlags::SYN }),
-            'A' => v.push(Probe::Tcp { port: 80, flags: TcpFlags::ACK }),
+            'S' => v.push(Probe::Tcp {
+                port: 443,
+                flags: TcpFlags::SYN,
+            }),
+            'A' => v.push(Probe::Tcp {
+                port: 80,
+                flags: TcpFlags::ACK,
+            }),
             _ => {}
         }
     }

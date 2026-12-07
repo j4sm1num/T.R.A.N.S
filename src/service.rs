@@ -48,14 +48,14 @@ const TLS_PORTS: &[u16] = &[
     443, 465, 636, 853, 990, 993, 995, 2376, 4443, 5061, 5986, 6443, 8443, 8883, 9443, 10250, 10443,
 ];
 const HTTP_PORTS: &[u16] = &[
-    80, 81, 591, 3000, 3001, 4000, 4200, 5000, 5173, 5601, 7001, 8000, 8001, 8002, 8008, 8080, 8081,
-    8082, 8083, 8086, 8090, 8181, 8200, 8500, 8888, 9000, 9001, 9090, 9091, 9200, 15672,
+    80, 81, 591, 3000, 3001, 4000, 4200, 5000, 5173, 5601, 7001, 8000, 8001, 8002, 8008, 8080,
+    8081, 8082, 8083, 8086, 8090, 8181, 8200, 8500, 8888, 9000, 9001, 9090, 9091, 9200, 15672,
 ];
 
 fn client_hello() -> Vec<u8> {
     let ciphers: &[u16] = &[
-        0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d,
-        0x002f, 0x0035,
+        0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
+        0x009c, 0x009d, 0x002f, 0x0035,
     ];
     let mut body = vec![0x03, 0x03];
     body.extend((0..32u8).map(|i| i.wrapping_mul(37).wrapping_add(11)));
@@ -68,7 +68,8 @@ fn client_hello() -> Vec<u8> {
     let ext: &[u8] = &[
         0x00, 0x0a, 0x00, 0x06, 0x00, 0x04, 0x00, 0x1d, 0x00, 0x17, // supported_groups
         0x00, 0x0b, 0x00, 0x02, 0x01, 0x00, // ec_point_formats
-        0x00, 0x0d, 0x00, 0x0a, 0x00, 0x08, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x01, // sig algs
+        0x00, 0x0d, 0x00, 0x0a, 0x00, 0x08, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05,
+        0x01, // sig algs
     ];
     body.extend((ext.len() as u16).to_be_bytes());
     body.extend(ext);
@@ -117,7 +118,12 @@ fn read_rest(s: &mut TcpStream, deadline: Instant, buf: &mut Vec<u8>) {
     }
 }
 
-fn exchange(addr: SocketAddr, send: Option<&[u8]>, wait: Duration, connect_timeout: Duration) -> Option<Vec<u8>> {
+fn exchange(
+    addr: SocketAddr,
+    send: Option<&[u8]>,
+    wait: Duration,
+    connect_timeout: Duration,
+) -> Option<Vec<u8>> {
     let mut s = TcpStream::connect_timeout(&addr, connect_timeout).ok()?;
     let _ = s.set_nodelay(true);
     if let Some(data) = send {
@@ -154,7 +160,11 @@ fn html_title(text: &str) -> Option<String> {
     let start = lower.find("<title")?;
     let start = start + lower[start..].find('>')? + 1;
     let end = start + lower[start..].find("</title")?;
-    let t: String = text.get(start..end)?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t: String = text
+        .get(start..end)?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     (!t.is_empty()).then(|| t.chars().take(80).collect())
 }
 
@@ -165,8 +175,16 @@ pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
     }
     let text = String::from_utf8_lossy(data);
     let first = printable_line(data);
-    let mut info = ServiceInfo { banner: first.clone(), ..Default::default() };
-    let rest_of = |prefix: &str| first.as_deref().and_then(|l| l.strip_prefix(prefix)).map(|s| s.trim().to_string());
+    let mut info = ServiceInfo {
+        banner: first.clone(),
+        ..Default::default()
+    };
+    let rest_of = |prefix: &str| {
+        first
+            .as_deref()
+            .and_then(|l| l.strip_prefix(prefix))
+            .map(|s| s.trim().to_string())
+    };
 
     if data.len() >= 3 && (data[0] == 0x16 || data[0] == 0x15) && data[1] == 0x03 {
         info.name = "ssl".into();
@@ -185,7 +203,10 @@ pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
         }
     } else if text.starts_with("SSH-") {
         info.name = "ssh".into();
-        info.product = first.as_deref().and_then(|l| l.splitn(3, '-').nth(2)).map(|s| s.replace('_', " "));
+        info.product = first
+            .as_deref()
+            .and_then(|l| l.splitn(3, '-').nth(2))
+            .map(|s| s.replace('_', " "));
     } else if text.starts_with("HTTP/") {
         info.name = "http".into();
         info.product = header(&text, "server").map(str::to_string);
@@ -205,7 +226,11 @@ pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
     } else if text.starts_with("* OK") {
         info.name = "imap".into();
         info.product = rest_of("* OK");
-    } else if text.starts_with("-ERR") || text.starts_with("+PONG") || text.starts_with("-NOAUTH") || text.starts_with("-DENIED") {
+    } else if text.starts_with("-ERR")
+        || text.starts_with("+PONG")
+        || text.starts_with("-NOAUTH")
+        || text.starts_with("-DENIED")
+    {
         info.name = "redis".into();
     } else if text.starts_with("ERROR\r\n") || text.starts_with("VERSION ") {
         info.name = "memcached".into();
@@ -222,7 +247,12 @@ pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
         // MySQL/MariaDB handshake v10: 3-byte length, seq 0, protocol 10, NUL-terminated version
         let ver: Vec<u8> = data[5..].iter().copied().take_while(|&b| b != 0).collect();
         let ver = String::from_utf8_lossy(&ver).to_string();
-        info.name = if ver.to_ascii_lowercase().contains("mariadb") { "mariadb" } else { "mysql" }.into();
+        info.name = if ver.to_ascii_lowercase().contains("mariadb") {
+            "mariadb"
+        } else {
+            "mysql"
+        }
+        .into();
         info.product = Some(ver);
         info.banner = None;
     } else if data.len() > 5 && data[4] == 0xff && data[3] == 0 {
@@ -235,7 +265,10 @@ pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
     } else if text.contains("MongoDB") {
         info.name = "mongodb".into();
     } else {
-        let plain = data.iter().take(64).all(|&b| b.is_ascii_graphic() || b.is_ascii_whitespace());
+        let plain = data
+            .iter()
+            .take(64)
+            .all(|&b| b.is_ascii_graphic() || b.is_ascii_whitespace());
         info.name = crate::ports::service_name(port, false).to_string();
         if info.name.is_empty() {
             info.name = "unknown".into();
@@ -268,7 +301,12 @@ fn probe_one(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<ServiceInfo> 
 
     // NULL probe: many services greet first (SSH, FTP, SMTP, MySQL...). Skip it on HTTP ports.
     if !HTTP_PORTS.contains(&port) {
-        let data = exchange(addr, None, timeout.min(Duration::from_millis(2500)), timeout)?;
+        let data = exchange(
+            addr,
+            None,
+            timeout.min(Duration::from_millis(2500)),
+            timeout,
+        )?;
         if let Some(i) = identify(&data, port) {
             return Some(i);
         }
@@ -294,7 +332,11 @@ fn probe_one(ip: Ipv4Addr, port: u16, timeout: Duration) -> Option<ServiceInfo> 
 }
 
 /// Probes every (ip, port) in parallel and returns results in the same order.
-pub fn detect(jobs: &[(Ipv4Addr, u16)], timeout: Duration, threads: usize) -> Vec<Option<ServiceInfo>> {
+pub fn detect(
+    jobs: &[(Ipv4Addr, u16)],
+    timeout: Duration,
+    threads: usize,
+) -> Vec<Option<ServiceInfo>> {
     let results: Vec<Mutex<Option<ServiceInfo>>> = jobs.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     let workers = threads.clamp(1, 128).min(jobs.len().max(1));
@@ -303,13 +345,18 @@ pub fn detect(jobs: &[(Ipv4Addr, u16)], timeout: Duration, threads: usize) -> Ve
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&(ip, port)) = jobs.get(i) else { break };
+                    let Some(&(ip, port)) = jobs.get(i) else {
+                        break;
+                    };
                     *results[i].lock().unwrap() = probe_one(ip, port, timeout);
                 }
             });
         }
     });
-    results.into_iter().map(|m| m.into_inner().unwrap()).collect()
+    results
+        .into_iter()
+        .map(|m| m.into_inner().unwrap())
+        .collect()
 }
 
 #[cfg(test)]
@@ -325,7 +372,11 @@ mod tests {
 
     #[test]
     fn http() {
-        let i = identify(b"HTTP/1.1 200 OK\r\nServer: nginx/1.25\r\n\r\n<html><title> Hi  there </title>", 80).unwrap();
+        let i = identify(
+            b"HTTP/1.1 200 OK\r\nServer: nginx/1.25\r\n\r\n<html><title> Hi  there </title>",
+            80,
+        )
+        .unwrap();
         assert_eq!(i.name, "http");
         assert_eq!(i.product.as_deref(), Some("nginx/1.25"));
         assert_eq!(i.title.as_deref(), Some("Hi there"));
@@ -341,7 +392,12 @@ mod tests {
     #[test]
     fn ftp_smtp() {
         assert_eq!(identify(b"220 ProFTPD Server\r\n", 21).unwrap().name, "ftp");
-        assert_eq!(identify(b"220 mx.example.com ESMTP Postfix\r\n", 25).unwrap().name, "smtp");
+        assert_eq!(
+            identify(b"220 mx.example.com ESMTP Postfix\r\n", 25)
+                .unwrap()
+                .name,
+            "smtp"
+        );
     }
 
     #[test]

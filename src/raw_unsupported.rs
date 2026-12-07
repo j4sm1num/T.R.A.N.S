@@ -23,7 +23,9 @@ pub enum Mode {
 impl Mode {
     pub fn silent_state(self) -> PortState {
         match self {
-            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon | Mode::Udp => PortState::OpenFiltered,
+            Mode::Fin | Mode::Null | Mode::Xmas | Mode::Maimon | Mode::Udp => {
+                PortState::OpenFiltered
+            }
             _ => PortState::Filtered,
         }
     }
@@ -78,6 +80,11 @@ pub fn discovery_probes(_methods: &str) -> Vec<Probe> {
     Vec::new()
 }
 
-pub fn run(_mode: Mode, _hosts: &[Ipv4Addr], _probes: &[Probe], _opts: &RawOpts) -> Result<RawOutcome, String> {
+pub fn run(
+    _mode: Mode,
+    _hosts: &[Ipv4Addr],
+    _probes: &[Probe],
+    _opts: &RawOpts,
+) -> Result<RawOutcome, String> {
     Err("raw-packet scans are not supported on this platform, use -sT".into())
 }

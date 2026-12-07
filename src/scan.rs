@@ -50,7 +50,10 @@ impl PortState {
 
     /// States worth listing even in big scans.
     pub fn interesting(self) -> bool {
-        matches!(self, PortState::Open | PortState::Unfiltered | PortState::OpenFiltered)
+        matches!(
+            self,
+            PortState::Open | PortState::Unfiltered | PortState::OpenFiltered
+        )
     }
 }
 
@@ -126,7 +129,10 @@ pub(crate) fn pack(state: PortState, reason: Reason) -> u8 {
 
 pub(crate) fn unpack(cell: u8) -> Option<(PortState, Reason)> {
     let state = PortState::from_code(cell & 0x0f)?;
-    let reason = Reason::ALL.get(usize::from(cell >> 4)).copied().unwrap_or(Reason::NoResponse);
+    let reason = Reason::ALL
+        .get(usize::from(cell >> 4))
+        .copied()
+        .unwrap_or(Reason::NoResponse);
     Some((state, reason))
 }
 
@@ -205,7 +211,11 @@ impl Adaptive {
     const MAX_EXTRA_PASSES: u32 = 8;
 
     pub fn new(rate: u64, retries: u32) -> Self {
-        Adaptive { rate, retries, pass: 0 }
+        Adaptive {
+            rate,
+            retries,
+            pass: 0,
+        }
     }
 
     /// Records a finished pass; returns true if another pass should run.
@@ -213,7 +223,12 @@ impl Adaptive {
         let was_retry = self.pass >= 1;
         self.pass += 1;
         if std::env::var_os("TRANS_DEBUG").is_some() {
-            eprintln!("[debug] pass {}: sent {sent}, gained {gained}, {:.2}s, rate {}", self.pass, elapsed.as_secs_f64(), self.rate);
+            eprintln!(
+                "[debug] pass {}: sent {sent}, gained {gained}, {:.2}s, rate {}",
+                self.pass,
+                elapsed.as_secs_f64(),
+                self.rate
+            );
         }
         let drops = was_retry && gained >= 10 && gained * 100 >= sent;
         if drops {

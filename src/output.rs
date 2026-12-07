@@ -65,7 +65,10 @@ impl PortReport {
     }
 
     fn version(&self) -> String {
-        self.detected.as_ref().map(ServiceInfo::version_line).unwrap_or_default()
+        self.detected
+            .as_ref()
+            .map(ServiceInfo::version_line)
+            .unwrap_or_default()
     }
 }
 
@@ -80,7 +83,9 @@ pub struct Collapsed {
 /// Rough OS family from the reply TTL and SYN/ACK window (passive-fingerprint style).
 pub fn os_guess(ttl: Option<u8>, window: Option<u16>) -> Option<String> {
     let ttl = ttl?;
-    let initial = [32u16, 64, 128, 255].into_iter().find(|&i| i >= u16::from(ttl))?;
+    let initial = [32u16, 64, 128, 255]
+        .into_iter()
+        .find(|&i| i >= u16::from(ttl))?;
     let hops = initial - u16::from(ttl);
     let os = match (initial, window) {
         (64, Some(65535)) => "macOS / iOS / FreeBSD",
@@ -91,7 +96,10 @@ pub fn os_guess(ttl: Option<u8>, window: Option<u16>) -> Option<String> {
         _ => "Windows 9x / embedded",
     };
     let win = window.map(|w| format!(", window {w}")).unwrap_or_default();
-    Some(format!("{os} (initial TTL {initial}, {hops} hop{}{win})", if hops == 1 { "" } else { "s" }))
+    Some(format!(
+        "{os} (initial TTL {initial}, {hops} hop{}{win})",
+        if hops == 1 { "" } else { "s" }
+    ))
 }
 
 pub struct ViewOpts {
@@ -105,7 +113,8 @@ pub fn build(hosts: &[HostScan], view: &ViewOpts) -> Vec<HostReport> {
     hosts
         .iter()
         .map(|h| {
-            let mut counts: BTreeMap<(PortState, Proto), (usize, HashMap<Reason, usize>)> = BTreeMap::new();
+            let mut counts: BTreeMap<(PortState, Proto), (usize, HashMap<Reason, usize>)> =
+                BTreeMap::new();
             for p in &h.ports {
                 let e = counts.entry((p.state, p.proto)).or_default();
                 e.0 += 1;
@@ -113,15 +122,26 @@ pub fn build(hosts: &[HostScan], view: &ViewOpts) -> Vec<HostReport> {
             }
             let collapsed: BTreeSet<(PortState, Proto)> = counts
                 .iter()
-                .filter(|((s, _), (n, _))| view.only_open && !s.interesting() || !s.interesting() && *n > COLLAPSE_OVER)
+                .filter(|((s, _), (n, _))| {
+                    view.only_open && !s.interesting() || !s.interesting() && *n > COLLAPSE_OVER
+                })
                 .map(|(k, _)| *k)
                 .collect();
             let not_shown = collapsed
                 .iter()
                 .map(|k| {
                     let (n, reasons) = &counts[k];
-                    let reason = reasons.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap_or(Reason::NoResponse);
-                    Collapsed { state: k.0, proto: k.1, reason, count: *n }
+                    let reason = reasons
+                        .iter()
+                        .max_by_key(|(_, c)| **c)
+                        .map(|(r, _)| *r)
+                        .unwrap_or(Reason::NoResponse);
+                    Collapsed {
+                        state: k.0,
+                        proto: k.1,
+                        reason,
+                        count: *n,
+                    }
                 })
                 .collect();
             let ports = h
@@ -145,7 +165,11 @@ pub fn build(hosts: &[HostScan], view: &ViewOpts) -> Vec<HostReport> {
                 reason: h.up_reason,
                 latency_ms: h.rtt.map(|d| (d.as_secs_f64() * 1e5).round() / 100.0),
                 ttl: h.ttl,
-                os_guess: if view.os && h.up { os_guess(h.ttl, h.window) } else { None },
+                os_guess: if view.os && h.up {
+                    os_guess(h.ttl, h.window)
+                } else {
+                    None
+                },
                 ports,
                 not_shown,
             }
@@ -171,13 +195,23 @@ pub fn text(r: &Report, view: &ViewOpts) -> String {
             let _ = writeln!(o, "Host seems down ({}).", h.reason.as_str());
             continue;
         }
-        let lat = h.latency_ms.map(|ms| format!(" ({:.3}s latency)", ms / 1000.0)).unwrap_or_default();
+        let lat = h
+            .latency_ms
+            .map(|ms| format!(" ({:.3}s latency)", ms / 1000.0))
+            .unwrap_or_default();
         let _ = writeln!(o, "Host is up, {}{lat}.", h.reason.as_str());
         if let Some(os) = &h.os_guess {
             let _ = writeln!(o, "OS guess: {os}");
         }
         for c in &h.not_shown {
-            let _ = writeln!(o, "Not shown: {} {} {} ports ({})", c.count, c.state.as_str(), c.proto.as_str(), c.reason.as_str());
+            let _ = writeln!(
+                o,
+                "Not shown: {} {} {} ports ({})",
+                c.count,
+                c.state.as_str(),
+                c.proto.as_str(),
+                c.reason.as_str()
+            );
         }
         if h.ports.is_empty() {
             continue;
@@ -209,7 +243,13 @@ pub fn text(r: &Report, view: &ViewOpts) -> String {
             cols.push(5);
         }
         let head = ["PORT", "STATE", "SERVICE", "REASON", "TTL", "VERSION"];
-        let width = |c: usize| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0).max(head[c].len());
+        let width = |c: usize| {
+            rows.iter()
+                .map(|r| r[c].chars().count())
+                .max()
+                .unwrap_or(0)
+                .max(head[c].len())
+        };
         let widths: Vec<usize> = cols.iter().map(|&c| width(c)).collect();
         let line = |cells: Vec<&str>| {
             let mut s = String::new();
@@ -242,7 +282,12 @@ pub fn grepable(r: &Report) -> String {
     let mut o = format!("# trans {} scan: {}\n", r.version, r.command);
     for h in &r.hosts {
         let name = h.hostname.clone().unwrap_or_default();
-        let _ = writeln!(o, "Host: {} ({name})\tStatus: {}", h.ip, if h.up { "Up" } else { "Down" });
+        let _ = writeln!(
+            o,
+            "Host: {} ({name})\tStatus: {}",
+            h.ip,
+            if h.up { "Up" } else { "Down" }
+        );
         if !h.up || h.ports.is_empty() {
             continue;
         }
@@ -296,7 +341,10 @@ pub fn csv(r: &Report) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Self-contained HTML report (no external assets).
@@ -326,7 +374,13 @@ td,th{{text-align:left;padding:.3rem .6rem;border-bottom:1px solid var(--b)}}cod
             let _ = write!(o, "OS guess: {}. ", esc(os));
         }
         for c in &h.not_shown {
-            let _ = write!(o, "Not shown: {} {} {} ports. ", c.count, c.state.as_str(), c.proto.as_str());
+            let _ = write!(
+                o,
+                "Not shown: {} {} {} ports. ",
+                c.count,
+                c.state.as_str(),
+                c.proto.as_str()
+            );
         }
         o.push_str("</p>");
         if h.ports.is_empty() {
@@ -362,8 +416,10 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
             .map(|p| ((p.port, p.proto), (p.state, p.version())))
             .collect()
     };
-    let old_hosts: BTreeMap<&str, &HostReport> = old.hosts.iter().map(|h| (h.ip.as_str(), h)).collect();
-    let new_hosts: BTreeMap<&str, &HostReport> = new.hosts.iter().map(|h| (h.ip.as_str(), h)).collect();
+    let old_hosts: BTreeMap<&str, &HostReport> =
+        old.hosts.iter().map(|h| (h.ip.as_str(), h)).collect();
+    let new_hosts: BTreeMap<&str, &HostReport> =
+        new.hosts.iter().map(|h| (h.ip.as_str(), h)).collect();
     let ips: BTreeSet<&str> = old_hosts.keys().chain(new_hosts.keys()).copied().collect();
 
     let mut out = Vec::new();
@@ -377,7 +433,10 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
         }
         let empty = BTreeMap::new();
         let op = o.filter(|h| h.up).map(|h| ports(h)).unwrap_or_default();
-        let np = n.filter(|h| h.up).map(|h| ports(h)).unwrap_or_else(|| empty.clone());
+        let np = n
+            .filter(|h| h.up)
+            .map(|h| ports(h))
+            .unwrap_or_else(|| empty.clone());
         if n.is_none() {
             continue; // host not part of the new scan: nothing to compare
         }
@@ -385,7 +444,9 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
         for k in keys {
             let label = format!("{}/{}", k.0, k.1.as_str());
             match (op.get(k), np.get(k)) {
-                (None, Some((s, v))) => out.push(format!("+ {ip} {label} {}{}", s.as_str(), suffix(v))),
+                (None, Some((s, v))) => {
+                    out.push(format!("+ {ip} {label} {}{}", s.as_str(), suffix(v)))
+                }
                 (Some((s, _)), None) => {
                     let now = n
                         .and_then(|h| h.ports.iter().find(|p| (p.port, p.proto) == *k))
@@ -408,7 +469,11 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
 }
 
 fn suffix(v: &str) -> String {
-    if v.is_empty() { String::new() } else { format!(" ({v})") }
+    if v.is_empty() {
+        String::new()
+    } else {
+        format!(" ({v})")
+    }
 }
 
 #[cfg(test)]
@@ -453,9 +518,19 @@ mod tests {
     #[test]
     fn diff_detects_changes() {
         let a = report(&[(22, PortState::Open), (80, PortState::Open)]);
-        let b = report(&[(22, PortState::Open), (443, PortState::Open), (80, PortState::Closed)]);
+        let b = report(&[
+            (22, PortState::Open),
+            (443, PortState::Open),
+            (80, PortState::Closed),
+        ]);
         let d = diff(&a, &b);
-        assert_eq!(d, vec!["- 10.0.0.1 80/tcp was open, now closed", "+ 10.0.0.1 443/tcp open"]);
+        assert_eq!(
+            d,
+            vec![
+                "- 10.0.0.1 80/tcp was open, now closed",
+                "+ 10.0.0.1 443/tcp open"
+            ]
+        );
         assert!(diff(&a, &a).is_empty());
     }
 
@@ -470,7 +545,11 @@ mod tests {
 
     #[test]
     fn os() {
-        assert!(os_guess(Some(64), Some(65535)).unwrap().starts_with("macOS"));
+        assert!(
+            os_guess(Some(64), Some(65535))
+                .unwrap()
+                .starts_with("macOS")
+        );
         assert!(os_guess(Some(118), None).unwrap().starts_with("Windows"));
         assert!(os_guess(Some(52), Some(64240)).unwrap().contains("12 hops"));
     }

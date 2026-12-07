@@ -37,8 +37,16 @@ fn parse_octet_spec(s: &str) -> Result<Vec<u8>, String> {
         if part == "*" {
             out.extend(0..=255u8);
         } else if let Some((a, b)) = part.split_once('-') {
-            let a: u8 = if a.is_empty() { 0 } else { a.parse().map_err(|_| format!("bad octet '{part}'"))? };
-            let b: u8 = if b.is_empty() { 255 } else { b.parse().map_err(|_| format!("bad octet '{part}'"))? };
+            let a: u8 = if a.is_empty() {
+                0
+            } else {
+                a.parse().map_err(|_| format!("bad octet '{part}'"))?
+            };
+            let b: u8 = if b.is_empty() {
+                255
+            } else {
+                b.parse().map_err(|_| format!("bad octet '{part}'"))?
+            };
             if a > b {
                 return Err(format!("bad octet range '{part}'"));
             }
@@ -54,16 +62,29 @@ fn expand_one(spec: &str, out: &mut Vec<Target>) -> Result<(), String> {
     // CIDR
     if let Some((base, bits)) = spec.split_once('/') {
         let base: Ipv4Addr = resolve(base)?;
-        let bits: u32 = bits.parse().map_err(|_| format!("bad prefix length in '{spec}'"))?;
+        let bits: u32 = bits
+            .parse()
+            .map_err(|_| format!("bad prefix length in '{spec}'"))?;
         if bits > 32 {
             return Err(format!("bad prefix length in '{spec}'"));
         }
-        let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+        let mask = if bits == 0 {
+            0
+        } else {
+            u32::MAX << (32 - bits)
+        };
         let net = u32::from(base) & mask;
         let bcast = net | !mask;
-        let (first, last) = if bits <= 30 { (net + 1, bcast - 1) } else { (net, bcast) };
+        let (first, last) = if bits <= 30 {
+            (net + 1, bcast - 1)
+        } else {
+            (net, bcast)
+        };
         for ip in range(first, last).map_err(|e| format!("'{spec}': {e}"))? {
-            out.push(Target { ip: ip.into(), name: None });
+            out.push(Target {
+                ip: ip.into(),
+                name: None,
+            });
         }
         return Ok(());
     }
@@ -73,7 +94,10 @@ fn expand_one(spec: &str, out: &mut Vec<Target>) -> Result<(), String> {
         && let (Ok(a), Ok(b)) = (a.parse::<Ipv4Addr>(), b.parse::<Ipv4Addr>())
     {
         for ip in range(a.into(), b.into()).map_err(|e| format!("'{spec}': {e}"))? {
-            out.push(Target { ip: ip.into(), name: None });
+            out.push(Target {
+                ip: ip.into(),
+                name: None,
+            });
         }
         return Ok(());
     }
@@ -82,9 +106,14 @@ fn expand_one(spec: &str, out: &mut Vec<Target>) -> Result<(), String> {
     let octets: Vec<&str> = spec.split('.').collect();
     if octets.len() == 4
         && spec.contains(['-', ',', '*'])
-        && octets.iter().all(|o| !o.is_empty() && o.chars().all(|c| c.is_ascii_digit() || "-,*".contains(c)))
+        && octets
+            .iter()
+            .all(|o| !o.is_empty() && o.chars().all(|c| c.is_ascii_digit() || "-,*".contains(c)))
     {
-        let sets = octets.iter().map(|o| parse_octet_spec(o)).collect::<Result<Vec<_>, _>>()?;
+        let sets = octets
+            .iter()
+            .map(|o| parse_octet_spec(o))
+            .collect::<Result<Vec<_>, _>>()?;
         let total: u64 = sets.iter().map(|s| s.len() as u64).product();
         if total > MAX_HOSTS {
             return Err(format!("'{spec}': range too large (max {MAX_HOSTS} hosts)"));
@@ -93,7 +122,10 @@ fn expand_one(spec: &str, out: &mut Vec<Target>) -> Result<(), String> {
             for &b in &sets[1] {
                 for &c in &sets[2] {
                     for &d in &sets[3] {
-                        out.push(Target { ip: Ipv4Addr::new(a, b, c, d), name: None });
+                        out.push(Target {
+                            ip: Ipv4Addr::new(a, b, c, d),
+                            name: None,
+                        });
                     }
                 }
             }
@@ -125,7 +157,11 @@ pub fn resolve(target: &str) -> Result<Ipv4Addr, String> {
 /// keeping the original order.
 pub fn expand(specs: &[String], exclude: &[String]) -> Result<Vec<Target>, String> {
     let mut excluded = Vec::new();
-    for e in exclude.iter().flat_map(|s| s.split([',', ' '])).filter(|s| !s.is_empty()) {
+    for e in exclude
+        .iter()
+        .flat_map(|s| s.split([',', ' ']))
+        .filter(|s| !s.is_empty())
+    {
         expand_one(e, &mut excluded)?;
     }
     let excluded: HashSet<Ipv4Addr> = excluded.into_iter().map(|t| t.ip).collect();
@@ -162,7 +198,11 @@ mod tests {
     use super::*;
 
     fn ips(spec: &str) -> Vec<String> {
-        expand(&[spec.to_string()], &[]).unwrap().into_iter().map(|t| t.ip.to_string()).collect()
+        expand(&[spec.to_string()], &[])
+            .unwrap()
+            .into_iter()
+            .map(|t| t.ip.to_string())
+            .collect()
     }
 
     #[test]
@@ -175,14 +215,21 @@ mod tests {
     #[test]
     fn ranges() {
         assert_eq!(ips("10.0.0.1-3"), vec!["10.0.0.1", "10.0.0.2", "10.0.0.3"]);
-        assert_eq!(ips("10.0.0.255-10.0.1.1"), vec!["10.0.0.255", "10.0.1.0", "10.0.1.1"]);
+        assert_eq!(
+            ips("10.0.0.255-10.0.1.1"),
+            vec!["10.0.0.255", "10.0.1.0", "10.0.1.1"]
+        );
         assert_eq!(ips("10.0.1,2.5").len(), 2);
         assert_eq!(ips("10.0.0.*").len(), 256);
     }
 
     #[test]
     fn exclude_and_dedup() {
-        let t = expand(&["10.0.0.1-5 10.0.0.1".into()], &["10.0.0.2,10.0.0.4".into()]).unwrap();
+        let t = expand(
+            &["10.0.0.1-5 10.0.0.1".into()],
+            &["10.0.0.2,10.0.0.4".into()],
+        )
+        .unwrap();
         let v: Vec<_> = t.iter().map(|t| t.ip.to_string()).collect();
         assert_eq!(v, vec!["10.0.0.1", "10.0.0.3", "10.0.0.5"]);
     }

@@ -52,7 +52,10 @@ pub fn raise_nofile_limit() -> usize {
             if want <= rl.rlim_cur {
                 break;
             }
-            let new = libc::rlimit { rlim_cur: want, rlim_max: rl.rlim_max };
+            let new = libc::rlimit {
+                rlim_cur: want,
+                rlim_max: rl.rlim_max,
+            };
             if libc::setrlimit(libc::RLIMIT_NOFILE, &new) == 0 {
                 rl.rlim_cur = want;
                 break;
@@ -73,10 +76,18 @@ enum Outcome {
 
 fn classify(err: &io::Error) -> Outcome {
     match err.kind() {
-        io::ErrorKind::ConnectionRefused => return Outcome::Done(PortState::Closed, Reason::ConnRefused),
-        io::ErrorKind::HostUnreachable => return Outcome::Done(PortState::Filtered, Reason::HostUnreach),
-        io::ErrorKind::NetworkUnreachable => return Outcome::Done(PortState::Filtered, Reason::NetUnreach),
-        io::ErrorKind::PermissionDenied => return Outcome::Done(PortState::Filtered, Reason::AdminProhibited),
+        io::ErrorKind::ConnectionRefused => {
+            return Outcome::Done(PortState::Closed, Reason::ConnRefused);
+        }
+        io::ErrorKind::HostUnreachable => {
+            return Outcome::Done(PortState::Filtered, Reason::HostUnreach);
+        }
+        io::ErrorKind::NetworkUnreachable => {
+            return Outcome::Done(PortState::Filtered, Reason::NetUnreach);
+        }
+        io::ErrorKind::PermissionDenied => {
+            return Outcome::Done(PortState::Filtered, Reason::AdminProhibited);
+        }
         io::ErrorKind::AddrNotAvailable | io::ErrorKind::OutOfMemory => return Outcome::Requeue,
         _ => {}
     }
@@ -107,8 +118,14 @@ fn in_progress(e: &io::Error) -> bool {
 #[cfg(unix)]
 fn poll_writable(socks: &[&Socket], ms: i32, ready: &mut Vec<bool>) {
     use std::os::fd::AsRawFd;
-    let mut fds: Vec<libc::pollfd> =
-        socks.iter().map(|s| libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLOUT, revents: 0 }).collect();
+    let mut fds: Vec<libc::pollfd> = socks
+        .iter()
+        .map(|s| libc::pollfd {
+            fd: s.as_raw_fd(),
+            events: libc::POLLOUT,
+            revents: 0,
+        })
+        .collect();
     // SAFETY: fds points to fds.len() initialized pollfd structs.
     let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
     ready.clear();
@@ -126,7 +143,11 @@ fn poll_writable(socks: &[&Socket], ms: i32, ready: &mut Vec<bool>) {
     }
     let mut fds: Vec<WSAPOLLFD> = socks
         .iter()
-        .map(|s| WSAPOLLFD { fd: s.as_raw_socket() as usize, events: POLLWRNORM, revents: 0 })
+        .map(|s| WSAPOLLFD {
+            fd: s.as_raw_socket() as usize,
+            events: POLLWRNORM,
+            revents: 0,
+        })
         .collect();
     // SAFETY: fds points to fds.len() initialized WSAPOLLFD structs.
     let n = unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, ms) };
@@ -300,10 +321,16 @@ pub fn run(hosts: &[Ipv4Addr], ports: &[u16], opts: &ConnectOpts) -> ConnectOutc
 
             if progress && last_report.elapsed() >= Duration::from_millis(250) {
                 last_report = Instant::now();
-                eprint!("\r\x1b[K  pass {}: {done}/{total} answered, {} in flight", pass + 1, inflight.len());
+                eprint!(
+                    "\r\x1b[K  pass {}: {done}/{total} answered, {} in flight",
+                    pass + 1,
+                    inflight.len()
+                );
             }
         }
-        if done >= total || !adapt.after_pass(started, (done - done_before) as u64, pass_start.elapsed()) {
+        if done >= total
+            || !adapt.after_pass(started, (done - done_before) as u64, pass_start.elapsed())
+        {
             break;
         }
     }

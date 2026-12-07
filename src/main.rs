@@ -121,7 +121,12 @@ struct Args {
     targets: Vec<String>,
 
     /// Read targets from a file ("-" for stdin)
-    #[arg(short = 'L', long = "list", value_name = "FILE", help_heading = "Targets")]
+    #[arg(
+        short = 'L',
+        long = "list",
+        value_name = "FILE",
+        help_heading = "Targets"
+    )]
     list: Option<String>,
     /// Exclude hosts/networks (comma separated, same syntax as targets)
     #[arg(long, value_name = "LIST", help_heading = "Targets")]
@@ -169,7 +174,12 @@ struct Args {
     #[arg(long, value_name = "N", help_heading = "Timing")]
     parallel: Option<usize>,
     /// Per-port timeout for service detection, ms
-    #[arg(long, value_name = "MS", default_value_t = 3000, help_heading = "Timing")]
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = 3000,
+        help_heading = "Timing"
+    )]
     version_timeout: u64,
 
     /// Network interface (auto-detected by default)
@@ -257,18 +267,27 @@ fn plan(a: &Args, root: bool) -> Result<Plan, String> {
     }
     let mut tcp_scan = tcp.first().copied();
     if tcp_scan.is_none() && !udp && !ping_only {
-        tcp_scan = Some(if root { ScanType::Syn } else { ScanType::Connect });
+        tcp_scan = Some(if root {
+            ScanType::Syn
+        } else {
+            ScanType::Connect
+        });
         if cfg!(windows) {
-            eprintln!("note: raw-packet scans aren't available on Windows, using connect scan (-sT).");
+            eprintln!(
+                "note: raw-packet scans aren't available on Windows, using connect scan (-sT)."
+            );
         } else if !root {
-            eprintln!("note: not running as root, using connect scan (-sT). Use sudo for SYN scans.");
+            eprintln!(
+                "note: not running as root, using connect scan (-sT). Use sudo for SYN scans."
+            );
         }
     }
     if !root {
         let needs_raw = udp || tcp_scan.and_then(ScanType::raw_mode).is_some();
         if needs_raw {
             return Err(if cfg!(windows) {
-                "this scan type needs raw sockets, which Windows doesn't allow for TCP: use -sT".into()
+                "this scan type needs raw sockets, which Windows doesn't allow for TCP: use -sT"
+                    .into()
             } else {
                 "this scan type needs raw sockets: run with sudo (or use -sT)".into()
             });
@@ -277,13 +296,24 @@ fn plan(a: &Args, root: bool) -> Result<Plan, String> {
 
     let (tcp_ports, udp_ports) = if let Some(spec) = &a.ports {
         let (t, u) = ports::split_proto_spec(spec);
-        let t = if t.is_empty() { BTreeSet::new() } else { ports::parse_ports(&t)? };
-        let u = if u.is_empty() { BTreeSet::new() } else { ports::parse_ports(&u)? };
+        let t = if t.is_empty() {
+            BTreeSet::new()
+        } else {
+            ports::parse_ports(&t)?
+        };
+        let u = if u.is_empty() {
+            BTreeSet::new()
+        } else {
+            ports::parse_ports(&u)?
+        };
         (t, u)
     } else if let Some(n) = a.top_ports {
         (ports::top(ports::TOP_TCP, n), ports::top(ports::TOP_UDP, n))
     } else if a.fast {
-        (ports::top(ports::TOP_TCP, 100), ports::top(ports::TOP_UDP, 30))
+        (
+            ports::top(ports::TOP_TCP, 100),
+            ports::top(ports::TOP_UDP, 30),
+        )
     } else {
         let mut t: BTreeSet<u16> = (1..=1024).collect();
         t.extend(ports::TOP_TCP);
@@ -307,7 +337,13 @@ fn plan(a: &Args, root: bool) -> Result<Plan, String> {
     })
 }
 
-fn discover(a: &Args, t: &Timing, root: bool, ips: &[Ipv4Addr], hosts: &mut [HostScan]) -> Result<(), String> {
+fn discover(
+    a: &Args,
+    t: &Timing,
+    root: bool,
+    ips: &[Ipv4Addr],
+    hosts: &mut [HostScan],
+) -> Result<(), String> {
     let methods = a.ping.as_deref().unwrap_or("ESA");
     if methods.eq_ignore_ascii_case("n") {
         for h in hosts.iter_mut() {
@@ -319,7 +355,9 @@ fn discover(a: &Args, t: &Timing, root: bool, ips: &[Ipv4Addr], hosts: &mut [Hos
     if root {
         let probes = raw::discovery_probes(methods);
         if probes.is_empty() {
-            return Err(format!("unknown discovery methods '{methods}' (use n, E, S, A)"));
+            return Err(format!(
+                "unknown discovery methods '{methods}' (use n, E, S, A)"
+            ));
         }
         let opts = raw_opts(a, t, false);
         let out = raw::run(Mode::Discover, ips, &probes, &opts)?;
@@ -344,8 +382,9 @@ fn discover(a: &Args, t: &Timing, root: bool, ips: &[Ipv4Addr], hosts: &mut [Hos
         };
         let out = connect::run(ips, &probe_ports, &opts);
         for (i, h) in hosts.iter_mut().enumerate() {
-            if let Some((_, reason)) =
-                (0..probe_ports.len()).filter_map(|p| out.get(i, p)).find(|(s, _)| *s != PortState::Filtered)
+            if let Some((_, reason)) = (0..probe_ports.len())
+                .filter_map(|p| out.get(i, p))
+                .find(|(s, _)| *s != PortState::Filtered)
             {
                 h.up = true;
                 h.up_reason = reason;
@@ -369,10 +408,18 @@ fn raw_opts(a: &Args, t: &Timing, progress: bool) -> RawOpts {
     }
 }
 
-fn scan_once(a: &Args, targets: &[targets::Target], root: bool, plan: &Plan) -> Result<Report, String> {
+fn scan_once(
+    a: &Args,
+    targets: &[targets::Target],
+    root: bool,
+    plan: &Plan,
+) -> Result<Report, String> {
     let t = timing(a);
     let started = Instant::now();
-    let started_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let started_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let progress = a.verbose || std::io::stderr().is_terminal();
 
     let mut hosts: Vec<HostScan> = targets.iter().cloned().map(HostScan::new).collect();
@@ -420,7 +467,14 @@ fn scan_once(a: &Args, targets: &[targets::Target], root: bool, plan: &Plan) -> 
                             .get(k, p)
                             .map(|(s, r, ttl)| (s, r, Some(ttl)))
                             .unwrap_or((mode.silent_state(), Reason::NoResponse, None));
-                        h.ports.push(PortHit { port, proto, state, reason, ttl, service: None });
+                        h.ports.push(PortHit {
+                            port,
+                            proto,
+                            state,
+                            reason,
+                            ttl,
+                            service: None,
+                        });
                     }
                 }
             } else {
@@ -437,8 +491,17 @@ fn scan_once(a: &Args, targets: &[targets::Target], root: bool, plan: &Plan) -> 
                     let h = &mut hosts[hi];
                     h.merge_rtt(out.rtt[k]);
                     for (p, &port) in ports.iter().enumerate() {
-                        let (state, reason) = out.get(k, p).unwrap_or((PortState::Filtered, Reason::NoResponse));
-                        h.ports.push(PortHit { port, proto, state, reason, ttl: None, service: None });
+                        let (state, reason) = out
+                            .get(k, p)
+                            .unwrap_or((PortState::Filtered, Reason::NoResponse));
+                        h.ports.push(PortHit {
+                            port,
+                            proto,
+                            state,
+                            reason,
+                            ttl: None,
+                            service: None,
+                        });
                     }
                 }
             }
@@ -469,7 +532,11 @@ fn scan_once(a: &Args, targets: &[targets::Target], root: bool, plan: &Plan) -> 
                 hosts[hi].ports[pi].service = info;
             }
             if a.verbose {
-                eprintln!("service detection: {} ports in {:.2}s", jobs.len(), phase.elapsed().as_secs_f64());
+                eprintln!(
+                    "service detection: {} ports in {:.2}s",
+                    jobs.len(),
+                    phase.elapsed().as_secs_f64()
+                );
             }
         }
     }
@@ -514,26 +581,49 @@ fn view_opts(a: &Args) -> ViewOpts {
 }
 
 fn write_outputs(a: &Args, r: &Report) -> Result<(), String> {
-    let write = |path: &str, data: String| std::fs::write(path, data).map_err(|e| format!("{path}: {e}"));
+    let write =
+        |path: &str, data: String| std::fs::write(path, data).map_err(|e| format!("{path}: {e}"));
     let json = || serde_json::to_string_pretty(r).map_err(|e| e.to_string());
     for spec in &a.output {
         let Some((fmt, path)) = spec.split_once(':') else {
             return Err(format!("bad output spec '{spec}', use e.g. -oJ scan.json"));
         };
         match fmt.to_ascii_uppercase().as_str() {
-            "N" => write(path, output::text(r, &ViewOpts { show_down: true, ..view_opts(a) }))?,
+            "N" => write(
+                path,
+                output::text(
+                    r,
+                    &ViewOpts {
+                        show_down: true,
+                        ..view_opts(a)
+                    },
+                ),
+            )?,
             "J" => write(path, json()?)?,
             "G" => write(path, output::grepable(r))?,
             "C" => write(path, output::csv(r))?,
             "H" => write(path, output::html(r))?,
             "A" => {
-                write(&format!("{path}.txt"), output::text(r, &ViewOpts { show_down: true, ..view_opts(a) }))?;
+                write(
+                    &format!("{path}.txt"),
+                    output::text(
+                        r,
+                        &ViewOpts {
+                            show_down: true,
+                            ..view_opts(a)
+                        },
+                    ),
+                )?;
                 write(&format!("{path}.json"), json()?)?;
                 write(&format!("{path}.gnmap"), output::grepable(r))?;
                 write(&format!("{path}.csv"), output::csv(r))?;
                 write(&format!("{path}.html"), output::html(r))?;
             }
-            f => return Err(format!("unknown output format '-o{f}' (use N, J, G, C, H or A)")),
+            f => {
+                return Err(format!(
+                    "unknown output format '-o{f}' (use N, J, G, C, H or A)"
+                ));
+            }
         }
     }
     Ok(())
@@ -568,7 +658,11 @@ fn run(a: Args) -> Result<(), String> {
         } else {
             let mut parts = Vec::new();
             if let Some(s) = plan.tcp_scan {
-                parts.push(format!("{} tcp ports ({})", plan.tcp_ports.len(), s.label()));
+                parts.push(format!(
+                    "{} tcp ports ({})",
+                    plan.tcp_ports.len(),
+                    s.label()
+                ));
             }
             if plan.udp {
                 parts.push(format!("{} udp ports", plan.udp_ports.len()));
@@ -584,20 +678,29 @@ fn run(a: Args) -> Result<(), String> {
         } else {
             format!("{} hosts", targets.len())
         };
-        println!("T.R.A.N.S {}: scanning {tgt}, {what}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "T.R.A.N.S {}: scanning {tgt}, {what}",
+            env!("CARGO_PKG_VERSION")
+        );
     }
 
     let previous: Option<Report> = match &a.diff {
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            Some(serde_json::from_str(&text).map_err(|e| format!("{path}: not a trans JSON report: {e}"))?)
+            Some(
+                serde_json::from_str(&text)
+                    .map_err(|e| format!("{path}: not a trans JSON report: {e}"))?,
+            )
         }
         None => None,
     };
 
     let report = scan_once(&a, &targets, root, &plan)?;
     if a.json {
-        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
     } else {
         print!("{}", output::text(&report, &view));
         hint_if_down(&a, &report);
@@ -621,7 +724,10 @@ fn run(a: Args) -> Result<(), String> {
             thread::sleep(Duration::from_secs(secs.max(1)));
             let next = scan_once(&a, &targets, root, &plan)?;
             let changes = output::diff(&last, &next);
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
             if changes.is_empty() {
                 if a.verbose {
                     eprintln!("[{now}] no changes ({:.2}s)", next.elapsed_secs);
