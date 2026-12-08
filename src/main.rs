@@ -198,13 +198,13 @@ struct Args {
     /// Show why each port has its state, and the reply TTL
     #[arg(long, help_heading = "Output")]
     reason: bool,
-    /// Verbose: progress, down hosts, timing info
+    /// Verbose: down hosts, timing info (progress is shown whenever stderr is a terminal)
     #[arg(short = 'v', long, help_heading = "Output")]
     verbose: bool,
     /// Write output, nmap style: -oN FILE text, -oJ json, -oG grepable, -oC csv, -oH html, -oA BASE all of them
     #[arg(short = 'o', value_name = "FMT:FILE", action = clap::ArgAction::Append, help_heading = "Output")]
     output: Vec<String>,
-    /// Print JSON to stdout instead of text
+    /// Print JSON to stdout instead of text (--diff/--watch changes then go to stderr)
     #[arg(long, help_heading = "Output")]
     json: bool,
     /// Compare with a previous JSON report and print the differences
@@ -282,6 +282,27 @@ fn plan(a: &Args, root: bool) -> Result<Plan, String> {
             );
         }
     }
+    if let Some(m) = a.ping.as_deref()
+        && !m.eq_ignore_ascii_case("n")
+    {
+        if m.is_empty() || !m.chars().all(|c| "ESAesa".contains(c)) {
+            return Err(format!(
+                "unknown discovery methods '-P{m}' (use -Pn, or any of E, S, A)"
+            ));
+        }
+        if !root {
+            eprintln!(
+                "note: -P{m} needs root; without it hosts are discovered with TCP connects to 80, 443, 22, 445, 3389."
+            );
+        }
+    }
+    if version && ping_only {
+        eprintln!("note: -sV is ignored with -sn (no ports are scanned).");
+    } else if version && tcp_scan.is_none() {
+        eprintln!(
+            "note: -sV only probes open TCP ports; add a TCP scan (e.g. -sS) to get versions."
+        );
+    }
     if !root {
         let needs_raw = udp || tcp_scan.and_then(ScanType::raw_mode).is_some();
         if needs_raw {
@@ -353,12 +374,8 @@ fn discover(
         return Ok(());
     }
     if root {
+        // methods were validated in plan()
         let probes = raw::discovery_probes(methods);
-        if probes.is_empty() {
-            return Err(format!(
-                "unknown discovery methods '{methods}' (use n, E, S, A)"
-            ));
-        }
         let opts = raw_opts(a, t, false);
         let out = raw::run(Mode::Discover, ips, &probes, &opts)?;
         for (i, h) in hosts.iter_mut().enumerate() {
@@ -420,7 +437,8 @@ fn scan_once(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let progress = a.verbose || std::io::stderr().is_terminal();
+    // A \r-redrawn progress line only makes sense on a terminal, verbose or not.
+    let progress = std::io::stderr().is_terminal();
 
     let mut hosts: Vec<HostScan> = targets.iter().cloned().map(HostScan::new).collect();
     let all_ips: Vec<Ipv4Addr> = targets.iter().map(|t| t.ip).collect();
@@ -707,37 +725,59 @@ fn run(a: Args) -> Result<(), String> {
     }
     write_outputs(&a, &report)?;
 
+    // With --json, stdout must stay one valid JSON document: changes go to stderr.
+    let emit = |line: &str| {
+        if a.json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+
     if let Some(old) = &previous {
         let changes = output::diff(old, &report);
-        println!("\nChanges since {}:", a.diff.as_deref().unwrap_or(""));
+        emit(&format!(
+            "\nChanges since {}:",
+            a.diff.as_deref().unwrap_or("")
+        ));
         if changes.is_empty() {
-            println!("  (none)");
+            emit("  (none)");
         }
         for c in changes {
-            println!("  {c}");
+            emit(&format!("  {c}"));
         }
     }
 
     if let Some(secs) = a.watch {
+        let secs = secs.max(1);
         let mut last = report;
         loop {
-            thread::sleep(Duration::from_secs(secs.max(1)));
-            let next = scan_once(&a, &targets, root, &plan)?;
-            let changes = output::diff(&last, &next);
+            thread::sleep(Duration::from_secs(secs));
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            // A monitor must survive a network hiccup: report it and try again next round.
+            let next = match scan_once(&a, &targets, root, &plan) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("[{now}] scan failed: {e} (retrying in {secs}s)");
+                    continue;
+                }
+            };
+            let changes = output::diff(&last, &next);
             if changes.is_empty() {
                 if a.verbose {
                     eprintln!("[{now}] no changes ({:.2}s)", next.elapsed_secs);
                 }
             } else {
                 for c in &changes {
-                    println!("[{now}] {c}");
+                    emit(&format!("[{now}] {c}"));
                 }
             }
-            write_outputs(&a, &next)?;
+            if let Err(e) = write_outputs(&a, &next) {
+                eprintln!("[{now}] {e}");
+            }
             last = next;
         }
     }
@@ -770,5 +810,42 @@ fn main() {
     if let Err(e) = run(Args::parse_from(nmap_style_args())) {
         eprintln!("Error: {e}");
         exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(cli: &str) -> Args {
+        Args::try_parse_from(std::iter::once("trans").chain(cli.split_whitespace())).unwrap()
+    }
+
+    #[test]
+    fn ping_methods_are_validated() {
+        assert!(plan(&args("h -Pn"), true).is_ok());
+        assert!(plan(&args("h -PE"), true).is_ok());
+        assert!(
+            plan(&args("h -PSA"), false).is_ok(),
+            "accepted without root too (with a note)"
+        );
+        let err = plan(&args("h -Px"), false).err().unwrap();
+        assert!(err.contains("-Px"), "{err}");
+        assert!(plan(&args("h -PEx"), true).is_err());
+    }
+
+    #[test]
+    fn scan_plan() {
+        let p = plan(&args("h -sS -sU -p T:22,U:53"), true).unwrap();
+        assert_eq!(
+            (p.tcp_scan, p.udp, p.tcp_ports, p.udp_ports),
+            (Some(ScanType::Syn), true, vec![22], vec![53])
+        );
+        assert_eq!(
+            plan(&args("h"), false).unwrap().tcp_scan,
+            Some(ScanType::Connect)
+        );
+        assert!(plan(&args("h -sS -sF"), true).is_err());
+        assert!(plan(&args("h -sS"), false).is_err());
     }
 }

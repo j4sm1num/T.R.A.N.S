@@ -135,14 +135,19 @@ fn exchange(
     Some(buf)
 }
 
-fn printable_line(data: &[u8]) -> Option<String> {
-    let line = data.split(|&b| b == b'\n').next()?;
-    let s: String = String::from_utf8_lossy(line)
-        .trim()
+/// Makes text received from a remote service safe to print: control characters (escape
+/// sequences could otherwise drive the user's terminal) become '.', length is capped.
+fn clean(s: &str, max: usize) -> String {
+    s.trim()
         .chars()
         .map(|c| if c.is_control() { '.' } else { c })
-        .take(120)
-        .collect();
+        .take(max)
+        .collect()
+}
+
+fn printable_line(data: &[u8]) -> Option<String> {
+    let line = data.split(|&b| b == b'\n').next()?;
+    let s = clean(&String::from_utf8_lossy(line), 120);
     (!s.is_empty()).then_some(s)
 }
 
@@ -168,8 +173,19 @@ fn html_title(text: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.chars().take(80).collect())
 }
 
-/// Identifies a service from the bytes it sent.
+/// Identifies a service from the bytes it sent. Every string in the result is sanitized.
 pub fn identify(data: &[u8], port: u16) -> Option<ServiceInfo> {
+    let mut info = identify_raw(data, port)?;
+    info.product = info
+        .product
+        .map(|s| clean(&s, 120))
+        .filter(|s| !s.is_empty());
+    info.title = info.title.map(|s| clean(&s, 80)).filter(|s| !s.is_empty());
+    info.banner = info.banner.map(|s| clean(&s, 120));
+    Some(info)
+}
+
+fn identify_raw(data: &[u8], port: u16) -> Option<ServiceInfo> {
     if data.is_empty() {
         return None;
     }
@@ -398,6 +414,16 @@ mod tests {
                 .name,
             "smtp"
         );
+    }
+
+    #[test]
+    fn remote_strings_are_sanitized() {
+        let evil = b"HTTP/1.1 200 OK\r\nServer: x\x1b[2Jy\r\n\r\n<title>a\x1b]0;pwn\x07b</title>";
+        let i = identify(evil, 80).unwrap();
+        assert_eq!(i.product.as_deref(), Some("x.[2Jy"));
+        assert_eq!(i.title.as_deref(), Some("a.]0;pwn.b"));
+        let i = identify(b"\x4a\x00\x00\x00\x0a8.0\x1b[31m\x00rest", 3306).unwrap();
+        assert!(!i.product.unwrap().contains('\x1b'));
     }
 
     #[test]

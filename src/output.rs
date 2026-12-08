@@ -120,10 +120,13 @@ pub fn build(hosts: &[HostScan], view: &ViewOpts) -> Vec<HostReport> {
                 e.0 += 1;
                 *e.1.entry(p.reason).or_default() += 1;
             }
+            // Any state but open is collapsed when it is that common: a FIN/NULL/Xmas/UDP scan
+            // of a silent host would otherwise list every port as open|filtered.
             let collapsed: BTreeSet<(PortState, Proto)> = counts
                 .iter()
                 .filter(|((s, _), (n, _))| {
-                    view.only_open && !s.interesting() || !s.interesting() && *n > COLLAPSE_OVER
+                    view.only_open && !s.interesting()
+                        || *s != PortState::Open && *n > COLLAPSE_OVER
                 })
                 .map(|(k, _)| *k)
                 .collect();
@@ -311,10 +314,16 @@ pub fn grepable(r: &Report) -> String {
 }
 
 fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
+    // Banners come from remote hosts: a leading = + - @ would run as a formula in Excel/Calc.
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
     } else {
         s.to_string()
+    };
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
     }
 }
 
@@ -424,22 +433,23 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
 
     let mut out = Vec::new();
     for ip in ips {
-        let (o, n) = (old_hosts.get(ip), new_hosts.get(ip));
-        let (o_up, n_up) = (o.is_some_and(|h| h.up), n.is_some_and(|h| h.up));
-        match (o_up, n_up) {
+        // a host that isn't part of the new scan: nothing to compare
+        let Some(&n) = new_hosts.get(ip) else {
+            continue;
+        };
+        let o = old_hosts.get(ip).copied();
+        match (o.is_some_and(|h| h.up), n.up) {
             (false, true) => out.push(format!("+ {ip} host is up")),
-            (true, false) if n.is_some() => out.push(format!("- {ip} host is down")),
-            _ => {}
+            // its ports weren't scanned this time, so listing them all as gone is just noise
+            (true, false) => {
+                out.push(format!("- {ip} host is down"));
+                continue;
+            }
+            (false, false) => continue,
+            (true, true) => {}
         }
-        let empty = BTreeMap::new();
-        let op = o.filter(|h| h.up).map(|h| ports(h)).unwrap_or_default();
-        let np = n
-            .filter(|h| h.up)
-            .map(|h| ports(h))
-            .unwrap_or_else(|| empty.clone());
-        if n.is_none() {
-            continue; // host not part of the new scan: nothing to compare
-        }
+        let op = o.map(ports).unwrap_or_default();
+        let np = ports(n);
         let keys: BTreeSet<&Key> = op.keys().chain(np.keys()).collect();
         for k in keys {
             let label = format!("{}/{}", k.0, k.1.as_str());
@@ -449,9 +459,12 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
                 }
                 (Some((s, _)), None) => {
                     let now = n
-                        .and_then(|h| h.ports.iter().find(|p| (p.port, p.proto) == *k))
-                        .map(|p| p.state.as_str())
-                        .unwrap_or("closed/filtered");
+                        .ports
+                        .iter()
+                        .find(|p| (p.port, p.proto) == *k)
+                        .map(|p| p.state)
+                        .or_else(|| collapsed_state(n, k.1))
+                        .map_or("not listed", PortState::as_str);
                     out.push(format!("- {ip} {label} was {}, now {now}", s.as_str()));
                 }
                 (Some((s1, v1)), Some((s2, v2))) => {
@@ -466,6 +479,18 @@ pub fn diff(old: &Report, new: &Report) -> Vec<String> {
         }
     }
     out
+}
+
+/// State of a port that was folded into "Not shown", when that is unambiguous
+/// (only one state of this protocol was collapsed).
+fn collapsed_state(h: &HostReport, proto: Proto) -> Option<PortState> {
+    let mut states = h
+        .not_shown
+        .iter()
+        .filter(|c| c.proto == proto)
+        .map(|c| c.state);
+    let first = states.next()?;
+    states.next().is_none().then_some(first)
 }
 
 fn suffix(v: &str) -> String {
@@ -532,6 +557,70 @@ mod tests {
             ]
         );
         assert!(diff(&a, &a).is_empty());
+    }
+
+    #[test]
+    fn diff_down_host_is_one_line() {
+        let a = report(&[(22, PortState::Open), (80, PortState::Open)]);
+        let mut b = report(&[]);
+        b.hosts[0].up = false;
+        assert_eq!(diff(&a, &b), vec!["- 10.0.0.1 host is down"]);
+    }
+
+    #[test]
+    fn diff_uses_collapsed_state() {
+        let a = report(&[(22, PortState::Open)]);
+        let mut b = report(&[]);
+        b.hosts[0].not_shown = vec![Collapsed {
+            state: PortState::Closed,
+            proto: Proto::Tcp,
+            reason: Reason::Reset,
+            count: 100,
+        }];
+        assert_eq!(diff(&a, &b), vec!["- 10.0.0.1 22/tcp was open, now closed"]);
+    }
+
+    #[test]
+    fn silent_states_collapse() {
+        use crate::scan::{HostScan, PortHit};
+        use crate::targets::Target;
+        let mut h = HostScan::new(Target {
+            ip: "10.0.0.1".parse().unwrap(),
+            name: None,
+        });
+        h.up = true;
+        for port in 1..=100 {
+            let state = if port == 22 {
+                PortState::Open
+            } else {
+                PortState::OpenFiltered
+            };
+            h.ports.push(PortHit {
+                port,
+                proto: Proto::Tcp,
+                state,
+                reason: Reason::NoResponse,
+                ttl: None,
+                service: None,
+            });
+        }
+        let view = ViewOpts {
+            only_open: false,
+            reason: false,
+            show_down: false,
+            os: false,
+        };
+        let r = build(&[h], &view);
+        assert_eq!(r[0].ports.len(), 1, "only the open port is listed");
+        assert_eq!(r[0].not_shown[0].state, PortState::OpenFiltered);
+        assert_eq!(r[0].not_shown[0].count, 99);
+    }
+
+    #[test]
+    fn csv_neutralizes_formulas() {
+        assert_eq!(csv_field("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
+        assert_eq!(csv_field("-1,2"), "\"'-1,2\"");
+        assert_eq!(csv_field("nginx/1.25"), "nginx/1.25");
     }
 
     #[test]

@@ -139,30 +139,40 @@ pub fn local_ip_for(target: Ipv4Addr) -> Result<Ipv4Addr, String> {
 }
 
 fn find_interface(
+    all: &[NetworkInterface],
     name: Option<&str>,
     src: Ipv4Addr,
     target: Ipv4Addr,
 ) -> Result<NetworkInterface, String> {
-    let all = datalink::interfaces();
-    if let Some(n) = name {
-        return all
-            .into_iter()
-            .find(|i| i.name == n)
-            .ok_or_else(|| format!("interface '{n}' not found"));
-    }
     // Traffic to ourselves never leaves the box: it goes through the loopback interface
     // even when the address belongs to en0.
     let local = target.is_loopback() || target == src;
-    all.into_iter()
+    let carries = |i: &NetworkInterface| {
+        if local {
+            i.is_loopback()
+        } else {
+            i.ips.iter().any(|ip| ip.ip() == IpAddr::V4(src))
+        }
+    };
+    if let Some(n) = name {
+        let iface = all
+            .iter()
+            .find(|i| i.name == n)
+            .ok_or_else(|| format!("interface '{n}' not found"))?;
+        // The kernel picks the source address and the outgoing interface by route; capturing
+        // on another interface would miss every reply and report all ports as filtered.
+        if !carries(iface) {
+            return Err(format!(
+                "{target} is routed from {src}, which is not on interface '{n}': drop -e or pick the interface that owns {src}"
+            ));
+        }
+        return Ok(iface.clone());
+    }
+    all.iter()
         .filter(|i| i.is_up())
-        .find(|i| {
-            if local {
-                i.is_loopback()
-            } else {
-                i.ips.iter().any(|ip| ip.ip() == IpAddr::V4(src))
-            }
-        })
-        .ok_or_else(|| "interface not found, specify one with -i".into())
+        .find(|i| carries(i))
+        .cloned()
+        .ok_or_else(|| format!("no interface carries {src}, specify one with -e"))
 }
 
 #[inline]
@@ -614,10 +624,23 @@ pub fn run(
     }
 
     // Group by (source IP, interface).
+    let interfaces = datalink::interfaces();
     let mut groups: Vec<(Ipv4Addr, NetworkInterface, Vec<usize>)> = Vec::new();
+    let mut unroutable: Vec<String> = Vec::new();
     for (i, &h) in hosts.iter().enumerate() {
-        let src = local_ip_for(h)?;
-        let iface = find_interface(opts.iface.as_deref(), src, h)?;
+        // One host without a route must not abort the whole scan.
+        let src = match local_ip_for(h) {
+            Ok(src) => src,
+            Err(e) => {
+                if mode != Mode::Discover {
+                    out.cells[i * np..(i + 1) * np]
+                        .fill(pack(PortState::Filtered, Reason::NetUnreach));
+                }
+                unroutable.push(e);
+                continue;
+            }
+        };
+        let iface = find_interface(&interfaces, opts.iface.as_deref(), src, h)?;
         match groups
             .iter_mut()
             .find(|g| g.0 == src && g.1.name == iface.name)
@@ -625,6 +648,12 @@ pub fn run(
             Some(g) => g.2.push(i),
             None => groups.push((src, iface, vec![i])),
         }
+    }
+    if let Some(e) = unroutable.first() {
+        eprintln!(
+            "warning: skipping {} host(s) without a route ({e})",
+            unroutable.len()
+        );
     }
 
     for (src, iface, idx) in groups {
@@ -904,6 +933,46 @@ mod tests {
         v6[12] = 0x86;
         v6[13] = 0xdd;
         assert!(ip_from_frame(&v6).is_none());
+    }
+
+    fn iface(name: &str, ip: &str, flags: libc::c_int) -> NetworkInterface {
+        NetworkInterface {
+            name: name.into(),
+            description: String::new(),
+            index: 0,
+            mac: None,
+            ips: vec![pnet::ipnetwork::IpNetwork::V4(
+                pnet::ipnetwork::Ipv4Network::new(ip.parse().unwrap(), 24).unwrap(),
+            )],
+            flags: (flags | libc::IFF_UP) as _,
+        }
+    }
+
+    #[test]
+    fn interface_selection() {
+        let all = [
+            iface("lo0", "127.0.0.1", libc::IFF_LOOPBACK),
+            iface("en0", "192.168.1.5", 0),
+            iface("en1", "10.0.0.5", 0),
+        ];
+        let src: Ipv4Addr = "192.168.1.5".parse().unwrap();
+        let pick = |name, target: &str| {
+            find_interface(&all, name, src, target.parse().unwrap()).map(|i| i.name)
+        };
+        assert_eq!(pick(None, "192.168.1.1").unwrap(), "en0");
+        assert_eq!(
+            pick(None, "192.168.1.5").unwrap(),
+            "lo0",
+            "own address goes through loopback"
+        );
+        assert_eq!(pick(Some("en0"), "192.168.1.1").unwrap(), "en0");
+        let err = pick(Some("en1"), "192.168.1.1").unwrap_err();
+        assert!(err.contains("not on interface 'en1'"), "{err}");
+        assert!(
+            pick(Some("en9"), "192.168.1.1")
+                .unwrap_err()
+                .contains("not found")
+        );
     }
 
     #[test]

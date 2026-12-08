@@ -20,7 +20,9 @@ Things nmap doesn't have built in:
 
 - `--diff old.json`: compare with a previous scan (new/closed ports, version changes,
   hosts going up/down), no separate `ndiff` needed
-- `--watch N`: rescan every N seconds and print only what changed
+- `--watch N`: rescan every N seconds and print only what changed (a failed round is
+  reported and retried, not fatal). With `--json`, changes go to stderr so stdout stays
+  valid JSON
 - JSON, CSV and HTML reports out of the box (no XSLT)
 - Stateless reply validation (keyed cookie in TCP sequence numbers, like masscan) and
   per-host RTT taken from the cookie
