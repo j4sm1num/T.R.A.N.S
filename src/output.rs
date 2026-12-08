@@ -158,7 +158,7 @@ pub fn build(hosts: &[HostScan], view: &ViewOpts) -> Vec<HostReport> {
                     reason: p.reason,
                     ttl: p.ttl,
                     service: service_name(p.port, p.proto == Proto::Udp).to_string(),
-                    detected: p.service.clone(),
+                    detected: p.service.as_deref().cloned(),
                 })
                 .collect();
             HostReport {
@@ -187,9 +187,15 @@ fn host_title(h: &HostReport) -> String {
     }
 }
 
+/// Full text report: every host, then the summary line.
 pub fn text(r: &Report, view: &ViewOpts) -> String {
+    text_hosts(&r.hosts, view) + &text_footer(r)
+}
+
+/// Text blocks for some hosts (printed as each group of a scan finishes).
+pub fn text_hosts(hosts: &[HostReport], view: &ViewOpts) -> String {
     let mut o = String::new();
-    for h in &r.hosts {
+    for h in hosts {
         if !h.up && !view.show_down {
             continue;
         }
@@ -270,6 +276,11 @@ pub fn text(r: &Report, view: &ViewOpts) -> String {
             let _ = writeln!(o, "{}", line(cols.iter().map(|&c| r[c].as_str()).collect()));
         }
     }
+    o
+}
+
+pub fn text_footer(r: &Report) -> String {
+    let mut o = String::new();
     let _ = writeln!(
         o,
         "\nDone: {} host{} scanned, {} up, in {:.2}s",
@@ -614,6 +625,21 @@ mod tests {
         assert_eq!(r[0].ports.len(), 1, "only the open port is listed");
         assert_eq!(r[0].not_shown[0].state, PortState::OpenFiltered);
         assert_eq!(r[0].not_shown[0].count, 99);
+    }
+
+    #[test]
+    fn text_is_hosts_then_footer() {
+        let r = report(&[(22, PortState::Open)]);
+        let view = ViewOpts {
+            only_open: false,
+            reason: false,
+            show_down: false,
+            os: false,
+        };
+        let t = text(&r, &view);
+        assert!(t.contains("22/tcp  open"), "{t}");
+        assert!(t.ends_with("Done: 1 host scanned, 1 up, in 0.00s\n"), "{t}");
+        assert_eq!(t, text_hosts(&r.hosts, &view) + &text_footer(&r));
     }
 
     #[test]

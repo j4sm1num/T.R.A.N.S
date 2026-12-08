@@ -115,12 +115,6 @@ impl RawOutcome {
         let i = host * self.nprobes + probe;
         unpack(self.cells[i]).map(|(s, r)| (s, r, self.cell_ttl[i]))
     }
-
-    pub fn host_answered(&self, host: usize) -> bool {
-        self.cells[host * self.nprobes..(host + 1) * self.nprobes]
-            .iter()
-            .any(|&c| c != 0)
-    }
 }
 
 pub fn is_root() -> bool {

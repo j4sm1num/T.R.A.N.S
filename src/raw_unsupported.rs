@@ -66,10 +66,6 @@ impl RawOutcome {
     pub fn get(&self, _host: usize, _probe: usize) -> Option<(PortState, Reason, u8)> {
         None
     }
-
-    pub fn host_answered(&self, _host: usize) -> bool {
-        false
-    }
 }
 
 pub fn is_root() -> bool {

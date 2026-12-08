@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, ValueEnum};
 
-use crate::output::{Report, ViewOpts};
+use crate::output::{HostReport, Report, ViewOpts};
 use crate::raw::{Mode, Probe, RawOpts};
 use crate::scan::{HostScan, PortHit, PortState, Proto, Reason};
 
@@ -248,6 +248,19 @@ struct Plan {
     udp_ports: Vec<u16>,
 }
 
+impl Plan {
+    /// Results kept per host while its group is scanned (discovery uses up to 3 probes).
+    fn probes_per_host(&self) -> usize {
+        let ports = if self.ping_only {
+            0
+        } else {
+            self.tcp_scan.map_or(0, |_| self.tcp_ports.len())
+                + if self.udp { self.udp_ports.len() } else { 0 }
+        };
+        ports.max(3)
+    }
+}
+
 fn plan(a: &Args, root: bool) -> Result<Plan, String> {
     let mut version = a.aggressive;
     let mut ping_only = false;
@@ -425,11 +438,160 @@ fn raw_opts(a: &Args, t: &Timing, progress: bool) -> RawOpts {
     }
 }
 
+/// Upper bound on hosts x ports in flight at once. Engines keep a few bytes per probe and
+/// every result is a `PortHit` until the group is turned into reports, so this bounds memory
+/// (~50 MB) no matter how large the target list is. A /24 with default ports is one group.
+const GROUP_CELLS: usize = 1 << 21;
+
+/// Hosts per group for a plan probing `per_host` ports (or discovery probes) on each host.
+fn group_size(per_host: usize) -> usize {
+    (GROUP_CELLS / per_host.max(1)).max(1)
+}
+
+/// Discovery, port scans and service detection for one group of targets.
+fn scan_group(
+    a: &Args,
+    t: &Timing,
+    root: bool,
+    plan: &Plan,
+    targets: &[targets::Target],
+    progress: bool,
+    label: &str,
+) -> Result<Vec<HostScan>, String> {
+    let started = Instant::now();
+    let mut hosts: Vec<HostScan> = targets.iter().cloned().map(HostScan::new).collect();
+    let all_ips: Vec<Ipv4Addr> = targets.iter().map(|t| t.ip).collect();
+    discover(a, t, root, &all_ips, &mut hosts)?;
+
+    let up_idx: Vec<usize> = (0..hosts.len()).filter(|&i| hosts[i].up).collect();
+    let up_ips: Vec<Ipv4Addr> = up_idx.iter().map(|&i| hosts[i].target.ip).collect();
+    if a.verbose {
+        eprintln!(
+            "{label}discovery: {}/{} hosts up ({:.2}s)",
+            up_idx.len(),
+            hosts.len(),
+            started.elapsed().as_secs_f64()
+        );
+    }
+    if plan.ping_only || up_ips.is_empty() {
+        return Ok(hosts);
+    }
+
+    let mut jobs: Vec<(ScanType, Proto, &[u16])> = Vec::new();
+    if let Some(s) = plan.tcp_scan {
+        jobs.push((s, Proto::Tcp, &plan.tcp_ports));
+    }
+    if plan.udp {
+        jobs.push((ScanType::Udp, Proto::Udp, &plan.udp_ports));
+    }
+
+    for (stype, proto, ports) in jobs {
+        let phase = Instant::now();
+        if let Some(mode) = stype.raw_mode() {
+            let probes = Probe::ports(mode, ports);
+            let out = raw::run(mode, &up_ips, &probes, &raw_opts(a, t, progress))?;
+            if out.send_failures > 0 {
+                eprintln!("warning: {} probes could not be sent", out.send_failures);
+            }
+            for (k, &hi) in up_idx.iter().enumerate() {
+                let h = &mut hosts[hi];
+                h.merge_rtt(out.rtt[k]);
+                h.ttl = out.ttl[k].or(h.ttl);
+                h.window = out.window[k].or(h.window);
+                h.ports.reserve(ports.len());
+                for (p, &port) in ports.iter().enumerate() {
+                    let (state, reason, ttl) = out
+                        .get(k, p)
+                        .map(|(s, r, ttl)| (s, r, Some(ttl)))
+                        .unwrap_or((mode.silent_state(), Reason::NoResponse, None));
+                    h.ports.push(PortHit {
+                        port,
+                        proto,
+                        state,
+                        reason,
+                        ttl,
+                        service: None,
+                    });
+                }
+            }
+        } else {
+            let opts = connect::ConnectOpts {
+                parallel: t.parallel,
+                timeout: t.timeout,
+                retries: t.retries,
+                randomize: !a.sequential,
+                progress,
+                rate: t.rate,
+            };
+            let out = connect::run(&up_ips, ports, &opts);
+            for (k, &hi) in up_idx.iter().enumerate() {
+                let h = &mut hosts[hi];
+                h.merge_rtt(out.rtt[k]);
+                h.ports.reserve(ports.len());
+                for (p, &port) in ports.iter().enumerate() {
+                    let (state, reason) = out
+                        .get(k, p)
+                        .unwrap_or((PortState::Filtered, Reason::NoResponse));
+                    h.ports.push(PortHit {
+                        port,
+                        proto,
+                        state,
+                        reason,
+                        ttl: None,
+                        service: None,
+                    });
+                }
+            }
+        }
+        if a.verbose {
+            eprintln!(
+                "{label}{} scan: {} probes in {:.2}s",
+                stype.label(),
+                ports.len() * up_ips.len(),
+                phase.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    if plan.version {
+        let phase = Instant::now();
+        let mut jobs = Vec::new();
+        let mut slots = Vec::new();
+        for (hi, h) in hosts.iter().enumerate() {
+            for (pi, p) in h.ports.iter().enumerate() {
+                if p.proto == Proto::Tcp && p.state == PortState::Open {
+                    jobs.push((h.target.ip, p.port));
+                    slots.push((hi, pi));
+                }
+            }
+        }
+        let found = service::detect(&jobs, Duration::from_millis(a.version_timeout), 64);
+        for ((hi, pi), info) in slots.into_iter().zip(found) {
+            hosts[hi].ports[pi].service = info.map(Box::new);
+        }
+        if a.verbose {
+            eprintln!(
+                "{label}service detection: {} ports in {:.2}s",
+                jobs.len(),
+                phase.elapsed().as_secs_f64()
+            );
+        }
+    }
+
+    for h in &mut hosts {
+        h.ports.sort_by_key(|p| (p.proto, p.port));
+    }
+    Ok(hosts)
+}
+
+/// Scans every target, a group at a time. `on_hosts` gets each group's reports as soon as
+/// they are ready, so big scans can print results as they go.
 fn scan_once(
     a: &Args,
     targets: &[targets::Target],
     root: bool,
     plan: &Plan,
+    on_hosts: &mut dyn FnMut(&[HostReport]),
 ) -> Result<Report, String> {
     let t = timing(a);
     let started = Instant::now();
@@ -439,132 +601,24 @@ fn scan_once(
         .unwrap_or(0);
     // A \r-redrawn progress line only makes sense on a terminal, verbose or not.
     let progress = std::io::stderr().is_terminal();
-
-    let mut hosts: Vec<HostScan> = targets.iter().cloned().map(HostScan::new).collect();
-    let all_ips: Vec<Ipv4Addr> = targets.iter().map(|t| t.ip).collect();
-    discover(a, &t, root, &all_ips, &mut hosts)?;
-
-    let up_idx: Vec<usize> = (0..hosts.len()).filter(|&i| hosts[i].up).collect();
-    let up_ips: Vec<Ipv4Addr> = up_idx.iter().map(|&i| hosts[i].target.ip).collect();
-    if a.verbose {
-        eprintln!(
-            "discovery: {}/{} hosts up ({:.2}s)",
-            up_idx.len(),
-            hosts.len(),
-            started.elapsed().as_secs_f64()
-        );
-    }
-
-    if !plan.ping_only && !up_ips.is_empty() {
-        let mut jobs: Vec<(ScanType, Proto, &[u16])> = Vec::new();
-        if let Some(s) = plan.tcp_scan {
-            jobs.push((s, Proto::Tcp, &plan.tcp_ports));
-        }
-        if plan.udp {
-            jobs.push((ScanType::Udp, Proto::Udp, &plan.udp_ports));
-        }
-
-        for (stype, proto, ports) in jobs {
-            let phase = Instant::now();
-            if let Some(mode) = stype.raw_mode() {
-                let probes = Probe::ports(mode, ports);
-                let out = raw::run(mode, &up_ips, &probes, &raw_opts(a, &t, progress))?;
-                if out.send_failures > 0 {
-                    eprintln!("warning: {} probes could not be sent", out.send_failures);
-                }
-                for (k, &hi) in up_idx.iter().enumerate() {
-                    let h = &mut hosts[hi];
-                    h.merge_rtt(out.rtt[k]);
-                    h.ttl = out.ttl[k].or(h.ttl);
-                    h.window = out.window[k].or(h.window);
-                    if out.host_answered(k) && !h.up {
-                        h.up = true;
-                    }
-                    for (p, &port) in ports.iter().enumerate() {
-                        let (state, reason, ttl) = out
-                            .get(k, p)
-                            .map(|(s, r, ttl)| (s, r, Some(ttl)))
-                            .unwrap_or((mode.silent_state(), Reason::NoResponse, None));
-                        h.ports.push(PortHit {
-                            port,
-                            proto,
-                            state,
-                            reason,
-                            ttl,
-                            service: None,
-                        });
-                    }
-                }
-            } else {
-                let opts = connect::ConnectOpts {
-                    parallel: t.parallel,
-                    timeout: t.timeout,
-                    retries: t.retries,
-                    randomize: !a.sequential,
-                    progress,
-                    rate: t.rate,
-                };
-                let out = connect::run(&up_ips, ports, &opts);
-                for (k, &hi) in up_idx.iter().enumerate() {
-                    let h = &mut hosts[hi];
-                    h.merge_rtt(out.rtt[k]);
-                    for (p, &port) in ports.iter().enumerate() {
-                        let (state, reason) = out
-                            .get(k, p)
-                            .unwrap_or((PortState::Filtered, Reason::NoResponse));
-                        h.ports.push(PortHit {
-                            port,
-                            proto,
-                            state,
-                            reason,
-                            ttl: None,
-                            service: None,
-                        });
-                    }
-                }
-            }
-            if a.verbose {
-                eprintln!(
-                    "{} scan: {} probes in {:.2}s",
-                    stype.label(),
-                    ports.len() * up_ips.len(),
-                    phase.elapsed().as_secs_f64()
-                );
-            }
-        }
-
-        if plan.version {
-            let phase = Instant::now();
-            let mut jobs = Vec::new();
-            let mut slots = Vec::new();
-            for (hi, h) in hosts.iter().enumerate() {
-                for (pi, p) in h.ports.iter().enumerate() {
-                    if p.proto == Proto::Tcp && p.state == PortState::Open {
-                        jobs.push((h.target.ip, p.port));
-                        slots.push((hi, pi));
-                    }
-                }
-            }
-            let found = service::detect(&jobs, Duration::from_millis(a.version_timeout), 64);
-            for ((hi, pi), info) in slots.into_iter().zip(found) {
-                hosts[hi].ports[pi].service = info;
-            }
-            if a.verbose {
-                eprintln!(
-                    "service detection: {} ports in {:.2}s",
-                    jobs.len(),
-                    phase.elapsed().as_secs_f64()
-                );
-            }
-        }
-    }
-
-    for h in &mut hosts {
-        h.ports.sort_by_key(|p| (p.proto, p.port));
-    }
-
     let view = view_opts(a);
-    let host_reports = output::build(&hosts, &view);
+
+    let per_group = group_size(plan.probes_per_host());
+    let ngroups = targets.len().div_ceil(per_group);
+    let mut reports = Vec::with_capacity(targets.len());
+    for (g, chunk) in targets.chunks(per_group).enumerate() {
+        let label = if ngroups > 1 {
+            format!("[group {}/{ngroups}] ", g + 1)
+        } else {
+            String::new()
+        };
+        // Raw per-port results are dropped here: only the (collapsed) reports are kept.
+        let hosts = scan_group(a, &t, root, plan, chunk, progress, &label)?;
+        let built = output::build(&hosts, &view);
+        on_hosts(&built);
+        reports.extend(built);
+    }
+
     let mut scan_types: Vec<String> = Vec::new();
     if plan.ping_only {
         scan_types.push("ping".into());
@@ -583,9 +637,9 @@ fn scan_once(
         started_unix,
         elapsed_secs: started.elapsed().as_secs_f64(),
         scan_types,
-        hosts_scanned: hosts.len(),
-        hosts_up: hosts.iter().filter(|h| h.up).count(),
-        hosts: host_reports,
+        hosts_scanned: reports.len(),
+        hosts_up: reports.iter().filter(|h| h.up).count(),
+        hosts: reports,
     })
 }
 
@@ -713,14 +767,20 @@ fn run(a: Args) -> Result<(), String> {
         None => None,
     };
 
-    let report = scan_once(&a, &targets, root, &plan)?;
+    // Text results are printed group by group as they finish; JSON needs the whole report.
+    let json = a.json;
+    let report = scan_once(&a, &targets, root, &plan, &mut |hosts| {
+        if !json {
+            print!("{}", output::text_hosts(hosts, &view));
+        }
+    })?;
     if a.json {
         println!(
             "{}",
             serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
         );
     } else {
-        print!("{}", output::text(&report, &view));
+        print!("{}", output::text_footer(&report));
         hint_if_down(&a, &report);
     }
     write_outputs(&a, &report)?;
@@ -758,7 +818,7 @@ fn run(a: Args) -> Result<(), String> {
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
             // A monitor must survive a network hiccup: report it and try again next round.
-            let next = match scan_once(&a, &targets, root, &plan) {
+            let next = match scan_once(&a, &targets, root, &plan, &mut |_| {}) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("[{now}] scan failed: {e} (retrying in {secs}s)");
@@ -832,6 +892,25 @@ mod tests {
         let err = plan(&args("h -Px"), false).err().unwrap();
         assert!(err.contains("-Px"), "{err}");
         assert!(plan(&args("h -PEx"), true).is_err());
+    }
+
+    #[test]
+    fn grouping_bounds_memory() {
+        // default ports: a /24 is still a single group
+        let p = plan(&args("h"), true).unwrap();
+        assert_eq!(p.probes_per_host(), 1152);
+        assert!(group_size(p.probes_per_host()) >= 1024);
+        // all ports: small groups, never zero
+        let p = plan(&args("h -p- -sS -sU"), true).unwrap();
+        assert_eq!(p.probes_per_host(), 2 * 65535);
+        assert!(group_size(p.probes_per_host()) >= 1);
+        assert!(group_size(p.probes_per_host()) * p.probes_per_host() <= GROUP_CELLS * 2);
+        // ping sweep: discovery probes only
+        let p = plan(&args("h -sn"), true).unwrap();
+        assert_eq!(p.probes_per_host(), 3);
+        // a /8 with default ports never holds more than GROUP_CELLS results
+        let per = group_size(1152);
+        assert!(per * 1152 <= GROUP_CELLS);
     }
 
     #[test]

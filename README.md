@@ -156,6 +156,10 @@ Done: 1 host scanned, 1 up, in 0.41s
 last probe shrinks automatically once RTTs are known. With `-T5` there are no retries, so
 there's no drop detection either: fast, but rate-limited hosts will show false "filtered".
 
+Large target lists are scanned in host groups (a /24 with default ports is one group),
+so memory stays around 100 MB even for a /16, and text results are printed as each group
+finishes.
+
 Run `trans --help` for all options. Set `TRANS_DEBUG=1` to print per-pass statistics.
 
 IPv4 only. Only scan networks you own or have permission to test.

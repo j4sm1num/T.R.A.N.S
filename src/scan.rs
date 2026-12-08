@@ -159,7 +159,9 @@ pub struct PortHit {
     pub state: PortState,
     pub reason: Reason,
     pub ttl: Option<u8>,
-    pub service: Option<ServiceInfo>,
+    /// Boxed: one `PortHit` exists per scanned port, almost all without a service, and
+    /// this keeps them at 16 bytes instead of ~110.
+    pub service: Option<Box<ServiceInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -265,6 +267,15 @@ mod tests {
         assert!(a.after_pass(2600, 500, Duration::from_secs(2)));
         assert_eq!(a.rate, 375);
         assert!(!a.after_pass(2100, 10, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn port_hit_stays_small() {
+        assert!(
+            std::mem::size_of::<PortHit>() <= 16,
+            "PortHit grew: {} bytes",
+            std::mem::size_of::<PortHit>()
+        );
     }
 
     #[test]
