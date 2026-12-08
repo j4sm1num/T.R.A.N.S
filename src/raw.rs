@@ -157,7 +157,7 @@ fn find_interface(
         // on another interface would miss every reply and report all ports as filtered.
         if !carries(iface) {
             return Err(format!(
-                "{target} is routed from {src}, which is not on interface '{n}': drop -e or pick the interface that owns {src}"
+                "{target} is routed from {src}, which is not on interface '{n}': drop --iface or pick the interface that owns {src}"
             ));
         }
         return Ok(iface.clone());
@@ -166,7 +166,7 @@ fn find_interface(
         .filter(|i| i.is_up())
         .find(|i| carries(i))
         .cloned()
-        .ok_or_else(|| format!("no interface carries {src}, specify one with -e"))
+        .ok_or_else(|| format!("no interface carries {src}, specify one with --iface"))
 }
 
 #[inline]
@@ -488,7 +488,7 @@ fn open_sender(
     ttl: Option<u8>,
 ) -> Result<TransportSender, String> {
     let (mut tx, _) = transport_channel(1 << 16, Layer4(Ipv4(proto)))
-        .map_err(|e| format!("raw socket: {e} (run with sudo, or use -sT)"))?;
+        .map_err(|e| format!("raw socket: {e} (run with sudo, or use -m connect)"))?;
     if let Some(ttl) = ttl {
         tx.set_ttl(ttl).map_err(|e| format!("set ttl: {e}"))?;
     }
@@ -890,22 +890,23 @@ fn run_group(
     })
 }
 
-/// Probes used for host discovery, nmap-style: ICMP echo, SYN to 443, ACK to 80.
-pub fn discovery_probes(methods: &str) -> Vec<Probe> {
+/// Probes used for host discovery: ICMP echo, SYN to 443, ACK to 80.
+pub fn discovery_probes(icmp: bool, syn: bool, ack: bool) -> Vec<Probe> {
     let mut v = Vec::new();
-    for m in methods.chars() {
-        match m.to_ascii_uppercase() {
-            'E' => v.push(Probe::Echo),
-            'S' => v.push(Probe::Tcp {
-                port: 443,
-                flags: TcpFlags::SYN,
-            }),
-            'A' => v.push(Probe::Tcp {
-                port: 80,
-                flags: TcpFlags::ACK,
-            }),
-            _ => {}
-        }
+    if icmp {
+        v.push(Probe::Echo);
+    }
+    if syn {
+        v.push(Probe::Tcp {
+            port: 443,
+            flags: TcpFlags::SYN,
+        });
+    }
+    if ack {
+        v.push(Probe::Tcp {
+            port: 80,
+            flags: TcpFlags::ACK,
+        });
     }
     v
 }

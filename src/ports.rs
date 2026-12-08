@@ -34,11 +34,33 @@ fn parse_port(s: &str) -> Result<u16, String> {
     }
 }
 
-/// Parses "80", "22,80,443", "1-1024", "-" (all ports), "8000-" (to 65535), "-1024" (from 1).
-pub fn parse_ports(spec: &str) -> Result<BTreeSet<u16>, String> {
+/// Parses a port list. Items are comma separated and can be mixed:
+///   `80`, `1-1024`, `8000-` (to 65535), `-1024` (from 1),
+///   `all` (1-65535), `top` (the whole popular list), `top100` (the 100 most popular),
+///   `default` (TCP: 1-1024 plus popular ports; UDP: the popular list).
+pub fn parse_ports(spec: &str, udp: bool) -> Result<BTreeSet<u16>, String> {
+    let popular = if udp { TOP_UDP } else { TOP_TCP };
     let mut ports = BTreeSet::new();
     for part in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some((a, b)) = part.split_once('-') {
+        let word = part.to_ascii_lowercase();
+        if word == "all" {
+            ports.extend(1..=65535);
+        } else if word == "default" {
+            if !udp {
+                ports.extend(1..=1024);
+            }
+            ports.extend(popular);
+        } else if let Some(n) = word.strip_prefix("top") {
+            let n = if n.is_empty() {
+                usize::MAX
+            } else {
+                n.parse::<usize>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| format!("invalid port item '{part}' (use e.g. top100)"))?
+            };
+            ports.extend(top(popular, n));
+        } else if let Some((a, b)) = part.split_once('-') {
             let a = if a.trim().is_empty() {
                 1
             } else {
@@ -53,8 +75,6 @@ pub fn parse_ports(spec: &str) -> Result<BTreeSet<u16>, String> {
                 return Err(format!("invalid range: '{part}'"));
             }
             ports.extend(a..=b);
-        } else if part == "all" {
-            ports.extend(1..=65535);
         } else {
             ports.insert(parse_port(part)?);
         }
@@ -63,31 +83,6 @@ pub fn parse_ports(spec: &str) -> Result<BTreeSet<u16>, String> {
         return Err("no ports specified".into());
     }
     Ok(ports)
-}
-
-/// Splits an nmap-style spec like "22,80,T:8080,U:53,161" into (tcp, udp) parts.
-/// Ports before any `T:`/`U:` prefix apply to both protocols.
-pub fn split_proto_spec(spec: &str) -> (String, String) {
-    let (mut tcp, mut udp) = (Vec::new(), Vec::new());
-    let mut mode = 'B';
-    for tok in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let tok = if let Some(rest) = tok.strip_prefix("T:").or_else(|| tok.strip_prefix("t:")) {
-            mode = 'T';
-            rest
-        } else if let Some(rest) = tok.strip_prefix("U:").or_else(|| tok.strip_prefix("u:")) {
-            mode = 'U';
-            rest
-        } else {
-            tok
-        };
-        if mode != 'U' {
-            tcp.push(tok);
-        }
-        if mode != 'T' {
-            udp.push(tok);
-        }
-    }
-    (tcp.join(","), udp.join(","))
 }
 
 /// First `n` distinct entries of a top-ports list.
@@ -278,36 +273,43 @@ pub fn service_name(port: u16, udp: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    #[test]
-    fn ports() {
-        assert_eq!(
-            parse_ports("80").unwrap().into_iter().collect::<Vec<_>>(),
-            vec![80]
-        );
-        assert_eq!(
-            parse_ports("443,22,80")
-                .unwrap()
-                .into_iter()
-                .collect::<Vec<_>>(),
-            vec![22, 80, 443]
-        );
-        assert_eq!(parse_ports("20-22,22").unwrap().len(), 3);
-        assert_eq!(parse_ports("-").unwrap().len(), 65535);
-        assert_eq!(parse_ports("65530-").unwrap().len(), 6);
-        assert_eq!(parse_ports("-10").unwrap().len(), 10);
-        assert!(parse_ports("0").is_err());
-        assert!(parse_ports("100-10").is_err());
-        assert!(parse_ports("abc").is_err());
+    fn list(spec: &str, udp: bool) -> Vec<u16> {
+        parse_ports(spec, udp).unwrap().into_iter().collect()
     }
 
     #[test]
-    fn proto_split() {
-        assert_eq!(split_proto_spec("22,80"), ("22,80".into(), "22,80".into()));
-        assert_eq!(
-            split_proto_spec("22,T:80,U:53,161"),
-            ("22,80".into(), "22,53,161".into())
+    fn ports() {
+        assert_eq!(list("80", false), vec![80]);
+        assert_eq!(list("443,22,80", false), vec![22, 80, 443]);
+        assert_eq!(list("20-22,22", false).len(), 3);
+        assert_eq!(list("65530-", false).len(), 6);
+        assert_eq!(list("-10", false).len(), 10);
+        assert!(parse_ports("0", false).is_err());
+        assert!(parse_ports("100-10", false).is_err());
+        assert!(parse_ports("abc", false).is_err());
+    }
+
+    #[test]
+    fn port_keywords() {
+        assert_eq!(list("all", false).len(), 65535);
+        assert_eq!(list("ALL", true).len(), 65535);
+        assert_eq!(list("top100", false).len(), 100);
+        assert_eq!(list("top", true).len(), top(TOP_UDP, usize::MAX).len());
+        assert_eq!(list("top5", true), {
+            let mut v: Vec<u16> = TOP_UDP[..5].to_vec();
+            v.sort();
+            v
+        });
+        let tcp_default = list("default", false);
+        assert!(
+            tcp_default.contains(&1) && tcp_default.contains(&1024) && tcp_default.contains(&27017)
         );
-        assert_eq!(split_proto_spec("U:53"), ("".into(), "53".into()));
+        assert_eq!(list("default", true), list("top", true));
+        // mixed: popular list plus extras
+        let mixed = list("top10,31337,40000-40001", false);
+        assert_eq!(mixed.len(), 13);
+        assert!(parse_ports("top0", false).is_err());
+        assert!(parse_ports("topx", false).is_err());
     }
 
     #[test]

@@ -78,6 +78,6 @@ esac
 
 say "installed $("$BIN" --version)"
 echo
-echo "SYN/UDP/FIN... scans need root:   sudo trans <target>"
-echo "connect scan works without root:  trans <target> -sT"
+echo "SYN/UDP/FIN... probes need root:  sudo trans <target>"
+echo "connect probes work without root: trans <target> -m connect"
 echo "all options:                      trans --help"

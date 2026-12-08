@@ -3,41 +3,47 @@
 [![CI](https://github.com/j4sm1num/T.R.A.N.S/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/j4sm1num/T.R.A.N.S/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-A fast network scanner written in Rust, with nmap-style flags.
+A fast network scanner written in Rust, with a command line that reads like a sentence:
+targets first, then what to scan, how, what to show and where to save it.
 
-- **9 scan types**: SYN (`-sS`), connect (`-sT`, no root), UDP (`-sU`), FIN (`-sF`),
-  NULL (`-sN`), Xmas (`-sX`), ACK (`-sA`), Window (`-sW`), Maimon (`-sM`)
-- **Host discovery**: ICMP echo + SYN 443 + ACK 80 (`-PE`, `-PS`, `-PA`, `-Pn` to skip),
-  ping sweep only with `-sn`. Without root, hosts are discovered with TCP connects to
-  ports 80, 443, 22, 445 and 3389
+```bash
+sudo trans 10.0.0.0/24 -p top100 -u 53 --speed fast --open -o scan.json
+```
+
+- **8 TCP probe methods** (`-m`): `syn`, `connect` (no root), `fin`, `null`, `xmas`, `ack`,
+  `window`, `maimon`, plus **UDP** with protocol-specific payloads (`-u`)
+- **Host discovery**: ICMP echo + SYN to 443 + ACK to 80 (`--ping icmp,syn,ack`), skip it with
+  `--assume-up`, or only list live hosts with `--sweep`. Without root, hosts are found with
+  TCP connects to ports 80, 443, 22, 445 and 3389
 - **Targets**: IPs, hostnames, CIDR (`10.0.0.0/24`), ranges (`10.0.0.1-50`,
-  `10.0.0.1-10.0.1.9`), octet ranges (`10.0.*.1`, `10.0.1,2.5`), target files (`-L`),
+  `10.0.0.1-10.0.1.9`), octet ranges (`10.0.*.1`, `10.0.1,2.5`), target files (`--from`),
   `--exclude`
-- **Ports**: lists/ranges, `-p-` for all, `T:`/`U:` prefixes, `-F` (top 100), `--top-ports N`
-- **Service detection** (`-sV`, open TCP ports): banners, HTTP server + page title, TLS,
-  SSH/FTP/SMTP/POP3/IMAP/MySQL/MariaDB/PostgreSQL/Redis/Memcached/VNC/rsync...
-- **OS guess** (`-O`) from reply TTL and TCP window
-- **Output**: text, JSON, grepable, CSV, self-contained HTML (`-oN/-oJ/-oG/-oC/-oH/-oA`),
-  JSON to stdout (`--json`), `--reason`, `--open`. Any port state other than `open` that
-  covers more than 25 ports is folded into a "Not shown" line
+- **Ports**: numbers, ranges and words that mix freely: `22,80`, `1-1024`, `8000-`, `all`,
+  `top`, `top100`, `default`, e.g. `-p top100,8080,9000-9100`
+- **Service detection** (`--services`, open TCP ports): banners, HTTP server + page title,
+  TLS, SSH/FTP/SMTP/POP3/IMAP/MySQL/MariaDB/PostgreSQL/Redis/Memcached/VNC/rsync...
+- **OS guess** (`--os`) from reply TTL and TCP window; `--deep` turns on services, OS and
+  reasons at once
+- **Reports**: text, JSON, CSV, self-contained HTML and a one-line-per-host grep format.
+  `-o FILE` picks the format from the extension; `-o scan` without one writes all five.
+  Any port state other than `open` that covers more than 25 ports is folded into a
+  "Not shown" line
 - **Safe with hostile targets**: banners, titles and versions sent by scanned hosts are
   stripped of control characters before printing (no terminal escape injection), and CSV
   fields are protected against spreadsheet formula injection
 
-Things nmap doesn't have built in:
+Also built in:
 
-- `--diff old.json`: compare with a previous scan (new/closed ports, version changes,
-  hosts going up/down), no separate `ndiff` needed
-- `--watch N`: rescan every N seconds and print only what changed (a failed round is
-  reported and retried, not fatal). With `--json`, changes go to stderr so stdout stays
-  valid JSON
-- JSON, CSV and HTML reports out of the box (no XSLT)
-- Stateless reply validation (keyed cookie in TCP sequence numbers, like masscan) and
-  per-host RTT taken from the cookie
-- Adaptive speed: when retransmissions still get answers, the target is rate-limiting
-  replies (macOS does this for RSTs), so trans slows down to the rate answers actually
-  arrive at. Closed ports don't show up as "filtered" because packets were dropped.
-- connect scan without root that runs thousands of non-blocking connects at once from one thread
+- `--compare old.json`: what changed since a saved scan (ports opening/closing, version
+  changes, hosts going up/down)
+- `--every 5m`: rescan at an interval and print only what changed; a failed round is
+  reported and retried, not fatal
+- Stateless reply validation (keyed cookie in TCP sequence numbers) and per-host RTT taken
+  from the cookie
+- Adaptive speed: when resent probes still get answers, the target is rate-limiting replies
+  (macOS does this for RSTs), so trans slows down to the rate answers actually arrive at.
+  Closed ports don't show up as "filtered" because packets were dropped.
+- Connect probes without root: thousands of non-blocking connects at once from one thread
 
 ## Install
 
@@ -75,9 +81,10 @@ that folder to your user `PATH`. Open a new terminal afterwards.
 Custom location: `.\install.cmd -Prefix C:\Tools\trans`
 Uninstall: `.\install.cmd -Uninstall`
 
-On Windows only the connect scan (`-sT`) is available, because Windows doesn't allow
-sending TCP over raw sockets. Host discovery, service detection, all output formats,
-`--diff` and `--watch` work as usual, and no administrator rights are needed.
+On Windows only connect probes (`-m connect`, picked automatically) are available, because
+Windows doesn't allow sending TCP over raw sockets. Host discovery, service detection, all
+report formats, `--compare` and `--every` work as usual, and no administrator rights are
+needed.
 
 ### Linux
 
@@ -115,26 +122,31 @@ sudo ./target/release/trans 192.168.1.1 -p 22
 
 ## Usage
 
-Raw-packet scans (SYN, UDP, FIN, ... and ICMP discovery) need root. Without root,
-trans falls back to a connect scan automatically.
+```
+trans TARGETS [what to scan] [how] [what to show] [where to save]
+```
+
+Raw-packet probes (SYN, UDP, FIN, ... and ICMP discovery) need root. Without root,
+trans uses connect probes automatically.
 
 ```bash
-sudo trans 192.168.1.1                         # SYN scan, ports 1-1024 + common high ports
-sudo trans 192.168.1.0/24 -F --open            # top 100 ports on a subnet
-sudo trans example.com -p- -T4                 # all ports, faster timing
-sudo trans 10.0.0.1-50 -sS -sU -p T:22,80,U:53,161
-sudo trans host -A                             # -sV -O --reason
-     trans host -sT -p 1-1000                  # no root needed
-sudo trans 10.0.0.0/24 -sn                     # ping sweep
-sudo trans host -oA scan                       # scan.txt/.json/.gnmap/.csv/.html
-sudo trans host --diff scan.json               # what changed since last time
-sudo trans host --watch 300                    # monitor every 5 minutes
+sudo trans 192.168.1.1                         # default ports (1-1024 + popular), SYN probes
+sudo trans 192.168.1.0/24 -p top100 --open     # 100 most popular ports on a subnet, open only
+sudo trans example.com -p all --speed fast     # every TCP port, faster
+sudo trans 10.0.0.1-50 -p 22,80 -u 53,161      # TCP 22 and 80, UDP 53 and 161
+sudo trans host -u top                         # popular UDP ports only
+sudo trans host --deep                         # services, OS guess and reasons
+     trans host -m connect -p 1-1000           # no root needed
+sudo trans 10.0.0.0/24 --sweep                 # only list the hosts that are up
+sudo trans host -o scan                        # scan.txt/.json/.csv/.html/.grep
+sudo trans host -o scan.json --compare old.json
+sudo trans host --every 5m                     # monitor, print only changes
 ```
 
 Example output (illustrative):
 
 ```
-T.R.A.N.S 0.3.0: scanning 192.168.1.1, 1152 tcp ports (syn)
+T.R.A.N.S 0.4.0: scanning 192.168.1.1, 1152 tcp ports (syn)
 
 Scan report for 192.168.1.1
 Host is up, echo-reply (0.003s latency).
@@ -149,19 +161,39 @@ PORT      STATE  SERVICE  VERSION
 Done: 1 host scanned, 1 up, in 0.41s
 ```
 
-### Timing
+### Options at a glance
 
-| `-T` | rate (pkt/s) | timeout | retries | parallel connects |
-|------|-------------:|--------:|--------:|------------------:|
-| 0    | 2            | 5 s     | 3       | 1                 |
-| 1    | 20           | 3 s     | 3       | 10                |
-| 2    | 300          | 2 s     | 2       | 100               |
-| 3 (default) | 20 000 | 1.5 s | 1       | 1000              |
-| 4    | 100 000      | 1 s     | 1       | 3000              |
-| 5    | unlimited    | 0.5 s   | 0       | 8000              |
+| What | Option |
+|------|--------|
+| TCP ports | `-p, --ports 22,80` · `1-1024` · `all` · `top100` · `default` |
+| UDP ports | `-u, --udp 53,161` · `top` (UDP only, unless `-p` is given too) |
+| TCP probe method | `-m, --method syn\|connect\|fin\|null\|xmas\|ack\|window\|maimon` |
+| Live hosts only | `--sweep` |
+| Discovery probes | `--ping icmp,syn,ack` · skip discovery: `-a, --assume-up` |
+| Services / OS / reasons | `-s, --services` · `--os` · `--why` · all three: `-d, --deep` |
+| Speed | `-t, --speed crawl\|slow\|gentle\|normal\|fast\|max` (or `0`-`5`) |
+| Fine tuning | `--rate PPS` · `--timeout 500ms` · `--retries N` · `--parallel N` · `--service-timeout 3s` · `--in-order` |
+| Packets | `-i, --iface NAME` · `--source-port PORT` · `--ttl N` |
+| Targets | `-f, --from FILE` (`-` = stdin) · `-x, --exclude LIST` |
+| Show | `--open` · `-v, --verbose` · `--json` |
+| Save | `-o, --save FILE.txt\|.json\|.csv\|.html\|.grep` (no extension: all five) |
+| Compare / monitor | `--compare OLD.json` · `--every 5m` |
 
-`--rate`, `--timeout`, `--retries`, `--parallel` override the template. The wait after the
-last probe shrinks automatically once RTTs are known. With `-T5` there are no retries, so
+Durations take a unit: `500ms`, `2s`, `1.5s`, `5m`, `1h`; a bare number means seconds.
+
+### Speed
+
+| `--speed` | probes/s | timeout | retries | parallel connects |
+|-----------|---------:|--------:|--------:|------------------:|
+| `crawl` (0)  | 2         | 5 s   | 3 | 1    |
+| `slow` (1)   | 20        | 3 s   | 3 | 10   |
+| `gentle` (2) | 300       | 2 s   | 2 | 100  |
+| `normal` (3, default) | 20 000 | 1.5 s | 1 | 1000 |
+| `fast` (4)   | 100 000   | 1 s   | 1 | 3000 |
+| `max` (5)    | unlimited | 0.5 s | 0 | 8000 |
+
+`--rate`, `--timeout`, `--retries`, `--parallel` override the preset. The wait after the
+last probe shrinks automatically once RTTs are known. With `max` there are no retries, so
 there's no drop detection either: fast, but rate-limited hosts will show false "filtered".
 
 ### Large scans
@@ -172,19 +204,36 @@ finishes. A host without a route is skipped with a warning instead of stopping t
 
 ### Notes
 
-- `-e IFACE` must be the interface that actually routes to the target: the kernel picks
+- `--iface` must be the interface that actually routes to the target: the kernel picks
   the outgoing interface and source address, and trans stops with an error instead of
   capturing on an interface where no reply would arrive.
-- `-P` methods are checked before scanning; without root they fall back to TCP connects
-  (a note says so).
-- `--watch` keeps running when a round fails (e.g. the network drops): the error is
+- `--ping` needs root; without it hosts are found with TCP connects (a note says so).
+- `-o` paths are checked before scanning, so a typo in the extension doesn't cost a scan.
+- `--every` keeps running when a round fails (e.g. the network drops): the error is
   printed and the next round runs as scheduled.
-- With `--json`, stdout holds exactly one JSON report; `--diff` and `--watch` changes go
-  to stderr.
+- With `--json`, stdout holds exactly one JSON report; `--compare` and `--every` changes
+  go to stderr.
 
 Run `trans --help` for all options. Set `TRANS_DEBUG=1` to print per-pass statistics.
 
 IPv4 only. Only scan networks you own or have permission to test.
+
+### Coming from 0.3 (nmap-style flags)
+
+The old flags are gone; trans recognizes them and prints what to use instead.
+
+| 0.3 | 0.4 |
+|-----|-----|
+| `-sS` `-sT` `-sF` `-sN` `-sX` `-sA` `-sW` `-sM` | `-m syn` / `connect` / `fin` / `null` / `xmas` / `ack` / `window` / `maimon` |
+| `-sU`, `-p T:22,U:53` | `-u PORTS`, e.g. `-p 22 -u 53` |
+| `-sV`, `-O`, `--reason`, `-A` | `-s`, `--os`, `--why`, `-d` |
+| `-sn`, `-Pn`, `-PE/-PS/-PA` | `--sweep`, `-a`, `--ping icmp,syn,ack` |
+| `-F`, `--top-ports N`, `-p-` | `-p top100`, `-p topN`, `-p all` |
+| `-T0` .. `-T5` | `-t crawl` .. `-t max` (or `-t 0` .. `-t 5`) |
+| `--timeout 500` (ms) | `--timeout 500ms` |
+| `-oN/-oJ/-oG/-oC/-oH FILE`, `-oA BASE` | `-o FILE.txt/.json/.grep/.csv/.html`, `-o BASE` |
+| `--diff`, `--watch 300` | `--compare`, `--every 5m` |
+| `-e`, `-g`, `-L`, `-r` | `-i`, `--source-port`, `-f`, `--in-order` |
 
 ## Development
 

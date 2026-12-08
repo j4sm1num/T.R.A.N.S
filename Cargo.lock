@@ -446,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "true_rust_available_network_scanner"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "libc",

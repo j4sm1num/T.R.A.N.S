@@ -72,7 +72,7 @@ pub fn is_root() -> bool {
     false
 }
 
-pub fn discovery_probes(_methods: &str) -> Vec<Probe> {
+pub fn discovery_probes(_icmp: bool, _syn: bool, _ack: bool) -> Vec<Probe> {
     Vec::new()
 }
 
@@ -82,5 +82,5 @@ pub fn run(
     _probes: &[Probe],
     _opts: &RawOpts,
 ) -> Result<RawOutcome, String> {
-    Err("raw-packet scans are not supported on this platform, use -sT".into())
+    Err("raw-packet scans are not supported on this platform, use -m connect".into())
 }
