@@ -1,20 +1,28 @@
 # T.R.A.N.S - True Rust Available Network Scanner
 
+[![CI](https://github.com/j4sm1num/T.R.A.N.S/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/j4sm1num/T.R.A.N.S/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+
 A fast network scanner written in Rust, with nmap-style flags.
 
 - **9 scan types**: SYN (`-sS`), connect (`-sT`, no root), UDP (`-sU`), FIN (`-sF`),
   NULL (`-sN`), Xmas (`-sX`), ACK (`-sA`), Window (`-sW`), Maimon (`-sM`)
 - **Host discovery**: ICMP echo + SYN 443 + ACK 80 (`-PE`, `-PS`, `-PA`, `-Pn` to skip),
-  ping sweep only with `-sn`
+  ping sweep only with `-sn`. Without root, hosts are discovered with TCP connects to
+  ports 80, 443, 22, 445 and 3389
 - **Targets**: IPs, hostnames, CIDR (`10.0.0.0/24`), ranges (`10.0.0.1-50`,
   `10.0.0.1-10.0.1.9`), octet ranges (`10.0.*.1`, `10.0.1,2.5`), target files (`-L`),
   `--exclude`
 - **Ports**: lists/ranges, `-p-` for all, `T:`/`U:` prefixes, `-F` (top 100), `--top-ports N`
-- **Service detection** (`-sV`): banners, HTTP server + page title, TLS, SSH/FTP/SMTP/POP3/
-  IMAP/MySQL/MariaDB/PostgreSQL/Redis/Memcached/VNC/rsync...
+- **Service detection** (`-sV`, open TCP ports): banners, HTTP server + page title, TLS,
+  SSH/FTP/SMTP/POP3/IMAP/MySQL/MariaDB/PostgreSQL/Redis/Memcached/VNC/rsync...
 - **OS guess** (`-O`) from reply TTL and TCP window
 - **Output**: text, JSON, grepable, CSV, self-contained HTML (`-oN/-oJ/-oG/-oC/-oH/-oA`),
-  JSON to stdout (`--json`), `--reason`, `--open`
+  JSON to stdout (`--json`), `--reason`, `--open`. Any port state other than `open` that
+  covers more than 25 ports is folded into a "Not shown" line
+- **Safe with hostile targets**: banners, titles and versions sent by scanned hosts are
+  stripped of control characters before printing (no terminal escape injection), and CSV
+  fields are protected against spreadsheet formula injection
 
 Things nmap doesn't have built in:
 
@@ -33,7 +41,7 @@ Things nmap doesn't have built in:
 
 ## Install
 
-The binary is called `trans`.
+The binary is called `trans`. Building needs Rust 1.88 or newer (`rustup update`).
 
 ### macOS
 
@@ -126,7 +134,7 @@ sudo trans host --watch 300                    # monitor every 5 minutes
 Example output (illustrative):
 
 ```
-T.R.A.N.S 0.2.0: scanning 192.168.1.1, 1152 tcp ports (syn)
+T.R.A.N.S 0.3.0: scanning 192.168.1.1, 1152 tcp ports (syn)
 
 Scan report for 192.168.1.1
 Host is up, echo-reply (0.003s latency).
@@ -156,10 +164,40 @@ Done: 1 host scanned, 1 up, in 0.41s
 last probe shrinks automatically once RTTs are known. With `-T5` there are no retries, so
 there's no drop detection either: fast, but rate-limited hosts will show false "filtered".
 
+### Large scans
+
 Large target lists are scanned in host groups (a /24 with default ports is one group),
 so memory stays around 100 MB even for a /16, and text results are printed as each group
-finishes.
+finishes. A host without a route is skipped with a warning instead of stopping the scan.
+
+### Notes
+
+- `-e IFACE` must be the interface that actually routes to the target: the kernel picks
+  the outgoing interface and source address, and trans stops with an error instead of
+  capturing on an interface where no reply would arrive.
+- `-P` methods are checked before scanning; without root they fall back to TCP connects
+  (a note says so).
+- `--watch` keeps running when a round fails (e.g. the network drops): the error is
+  printed and the next round runs as scheduled.
+- With `--json`, stdout holds exactly one JSON report; `--diff` and `--watch` changes go
+  to stderr.
 
 Run `trans --help` for all options. Set `TRANS_DEBUG=1` to print per-pass statistics.
 
 IPv4 only. Only scan networks you own or have permission to test.
+
+## Development
+
+```bash
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+CI runs the same checks (formatting, clippy with warnings as errors, build and tests on
+Linux, macOS and Windows). Work is pushed to the `test` branch; when CI passes there,
+`main` is fast-forwarded to the tested commit automatically.
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE).
